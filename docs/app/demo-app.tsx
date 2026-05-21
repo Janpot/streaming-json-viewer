@@ -27,7 +27,7 @@ function isDemoName(v: string | null): v is DemoName {
 }
 
 function tabHref(tab: DemoName): string {
-  return tab === DEFAULT_DEMO ? '/' : `/?tab=${tab}`;
+  return `/?tab=${tab}`;
 }
 
 export function DemoApp({ fileMap }: { fileMap: Record<DemoName, CodeFile[]> }) {
