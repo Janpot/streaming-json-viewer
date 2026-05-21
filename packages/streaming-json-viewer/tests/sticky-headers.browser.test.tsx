@@ -179,12 +179,13 @@ describe('sticky headers', () => {
       .toMatchScreenshot('stacked-sticky-chain');
   });
 
-  // The pinned header hands off as its subtree scrolls past. With no close
-  // row, the `Property` wrapper's content box ends at the bottom of `head`'s
-  // last child, so CSS sticky pushes the pinned header up by exactly
-  // (ROW_HEIGHT − Δ) when that subtree-bottom is Δ below the slot — the header
-  // is fully handed off exactly when the subtree-bottom reaches the slot (Δ=0).
-  // `delta` here = subtreeBottom − slot.
+  // The pinned header hands off as its subtree scrolls past. `head`'s close
+  // `]` row carries a negative bottom margin (with the open `Property`'s
+  // compensating padding), so the container's content box ends at the close
+  // row's top; CSS sticky pushes the pinned header up by exactly
+  // (ROW_HEIGHT − Δ) when the close row is Δ below the slot — the header is
+  // fully handed off exactly when the close row reaches the slot (Δ=0).
+  // `delta` here = closeRowTop − slot.
   test('sticky header is pushed up as its subtree scrolls past the slot', async () => {
     const RH = ROW_HEIGHT;
     // makePushUpFixture(): `head` array header=line 1 (depth 1), 40 children

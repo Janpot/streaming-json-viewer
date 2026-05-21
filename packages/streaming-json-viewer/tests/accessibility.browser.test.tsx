@@ -101,6 +101,11 @@ describe('accessibility', () => {
     const group = usersRow.querySelector(':scope > [role="group"]');
     expect(group).not.toBeNull();
     expect(group!.querySelectorAll(':scope > [role="treeitem"]').length).toBe(5);
+    // The trailing `]` close row lives inside the same group, last — as a
+    // presentational `role="none"` element, not a sixth treeitem.
+    const closeRow = group!.lastElementChild as HTMLElement;
+    expect(closeRow.getAttribute('role')).toBe('none');
+    expect(closeRow.textContent).toContain(']');
   });
 
   test('exactly one row holds tabindex=0 (roving tabindex)', async () => {

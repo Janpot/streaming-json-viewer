@@ -333,7 +333,7 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
 
     const startCursor: LineCursor | null =
       focusedId !== null && nodes[focusedId]
-        ? { id: focusedId, depth: getRenderDepth(nodes, focusedId) }
+        ? { id: focusedId, depth: getRenderDepth(nodes, focusedId), kind: 'open' }
         : firstOpenLine(nodes);
     if (!startCursor) return;
     const node = nodes[startCursor.id]!;
@@ -580,9 +580,59 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     const pinned = pinnedSet.has(id);
     const stickyRow = sticky && c !== null && c.childIds.length > 0;
 
+    // Recurse into children, and — for an expanded container — build its
+    // trailing close row. Both are slotted into `<Children>`'s role="group".
+    let interior: ReactNode = null;
+    let closeRow: ReactNode = null;
+    if (isExpanded) {
+      const childNodes: ReactNode[] = [];
+      let cursor = lineIdx + 1;
+      for (const cid of c!.childIds) {
+        const child = nodes[cid]!;
+        const r = renderNode(cid, cursor, depth + 1);
+        if (r != null) childNodes.push(r);
+        cursor += child.subtreeLines;
+      }
+      interior = childNodes;
+
+      // The close row terminates the subtree (line `lineIdx + subtree - 1`).
+      // Rendered via the same render-prop — `Property` makes it `role="none"`
+      // — only when its own line falls inside the window.
+      const closeLineIdx = lineIdx + subtree - 1;
+      if (closeLineIdx >= startIdx && closeLineIdx < endIdx) {
+        const closeCtx: LineContextValue = {
+          node,
+          parent,
+          kind: 'close',
+          depth,
+          lineIdx: closeLineIdx,
+          isSticky: false,
+          isStickyLast: false,
+          position: 'static',
+          // Negative margin — paired with the open `Property`'s
+          // `paddingBottom` — hands the pinned header off one row early.
+          marginBottom: sticky ? 'calc(-1 * var(--json-viewer-line-height))' : undefined,
+          toggle: () => toggleCollapse(id),
+          isFocused: false,
+          hasFocus: false,
+          focus: () => moveFocus(id),
+          syncFocus: () => setFocused(id),
+          lineId: `${instanceId}-line-${id}`,
+        };
+        closeRow = (
+          <LineContext.Provider key={`c-${id}`} value={closeCtx}>
+            <RenderTreeProvider value={{ interior: null, closeRow: null }}>
+              {renderRow()}
+            </RenderTreeProvider>
+          </LineContext.Provider>
+        );
+      }
+    }
+
     const openCtx: LineContextValue = {
       node,
       parent,
+      kind: 'open',
       depth,
       lineIdx,
       isSticky: sticky && pinned && (lineIdx - depth) * ROW_HEIGHT < docScrollTop,
@@ -591,6 +641,10 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       top: stickyRow
         ? 'calc(var(--json-viewer-depth) * var(--json-viewer-line-height))'
         : undefined,
+      // Compensates the close row's negative margin so flow height is
+      // unchanged. Only when a close row is actually rendered in flow here.
+      paddingBottom:
+        sticky && closeRow != null ? 'var(--json-viewer-line-height)' : undefined,
       zIndex: stickyRow ? 100 - depth : undefined,
       toggle: pinned
         ? () => handleStickyToggle(id, lineIdx, depth)
@@ -602,22 +656,9 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       lineId: `${instanceId}-line-${id}`,
     };
 
-    let interior: ReactNode = null;
-    if (isExpanded) {
-      const childNodes: ReactNode[] = [];
-      let cursor = lineIdx + 1;
-      for (const cid of c!.childIds) {
-        const child = nodes[cid]!;
-        const r = renderNode(cid, cursor, depth + 1);
-        if (r != null) childNodes.push(r);
-        cursor += child.subtreeLines;
-      }
-      interior = childNodes;
-    }
-
     return (
       <LineContext.Provider key={`p-${id}`} value={openCtx}>
-        <RenderTreeProvider value={{ interior }}>{renderRow()}</RenderTreeProvider>
+        <RenderTreeProvider value={{ interior, closeRow }}>{renderRow()}</RenderTreeProvider>
       </LineContext.Provider>
     );
   };

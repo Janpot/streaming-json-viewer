@@ -126,11 +126,11 @@ Inside the render-prop, call `useLine()` to read the current row's node, depth, 
 
 ### `<JsonViewer.Property>`
 
-The per-node element — `role="treeitem"`. Forwards HTML props (`className`, `style`, `data-*`, ...) onto its `<div>`, alongside the tree semantics the library controls: `aria-level` / `aria-setsize` / `aria-posinset` / `aria-expanded`, the roving `tabIndex`, the focusable `id`, and `data-depth`. Compose a `<Line>` and a `<Children>` inside it. It is the focusable element and spans the whole subtree, so style focus on its header row (`:focus-visible > .line`) rather than on `Property` itself.
+The per-node element — `role="treeitem"`. Forwards HTML props (`className`, `style`, `data-*`, ...) onto its `<div>`, alongside the tree semantics the library controls: `aria-level` / `aria-setsize` / `aria-posinset` / `aria-expanded`, the roving `tabIndex`, the focusable `id`, and `data-depth`. Compose a `<Line>` and a `<Children>` inside it. It is the focusable element and spans the whole subtree, so style focus on its header row (`:focus-visible > .line`) rather than on `Property` itself. A container's trailing closing-bracket row is rendered by the same render-prop; for it `Property` is a presentational `role="none"` element instead of a treeitem.
 
 ### `<JsonViewer.Children>`
 
-Slot for a node's children. Renders a `role="group"` `<div>` (forwarding HTML props) wrapping the child rows the library produced for the current node. Renders nothing for primitives, empty containers, and collapsed containers.
+Slot for a node's children. Renders a `role="group"` `<div>` (forwarding HTML props) wrapping the child rows the library produced for the current node, followed by the container's closing-bracket close row. Renders nothing for primitives, empty containers, and collapsed containers.
 
 ### `<JsonViewer.Line>`
 
@@ -170,7 +170,7 @@ The library only sets the structural styles needed to preserve the indent gutter
 
 ### `<JsonViewer.LineContent>`
 
-Renders the tokenized content of a row inside `<span data-token="content">`. Emits per-token spans (`data-token="property" | "punctuation" | "bracket" | "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`). The viewer is chrome-free — no trailing commas, and brackets appear only for collapsed (`{…}`) and empty (`{}`) containers. Style each token via the corresponding selector.
+Renders the tokenized content of a row inside `<span data-token="content">`. Emits per-token spans (`data-token="property" | "punctuation" | "bracket" | "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`). An expanded container's header row shows its opening bracket and child count; the closing bracket is a separate close row inside `<Children>`. Collapsed containers render `{…}` / `[…]`, empty ones `{}` / `[]`; trailing commas separate siblings. Style each token via the corresponding selector.
 
 ## Theming
 

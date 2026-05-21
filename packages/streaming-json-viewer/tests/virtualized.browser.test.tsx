@@ -27,13 +27,13 @@ function Viewer({ value, virtualized }: { value: unknown; virtualized?: boolean 
 }
 
 // Top-level array of 200 small numbers — one header row (treeitem) plus 200
-// item rows, for 201 treeitems and a 201-line document (~4422 px at
-// ROW_HEIGHT=22). The viewer renders no close rows.
+// item rows plus the close `]` row, for 201 treeitems (the close row is
+// `role="none"`) and a 202-line document (~4444 px at ROW_HEIGHT=22).
 function makeBigArray(count = 200): number[] {
   return Array.from({ length: count }, (_, i) => i);
 }
 const TOTAL_TREEITEMS = 201;
-const SPACER_HEIGHT = 201 * 22;
+const SPACER_HEIGHT = 202 * 22;
 
 describe('virtualized prop', () => {
   test('virtualized={true}: only a windowed slice mounts', async () => {

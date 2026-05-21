@@ -6,8 +6,7 @@ export function nodeSubtreeLines(node: TreeNode): number {
   if (node.transparent) return node.childrenSum;
   if (node.collapsed) return 1;
   if (node.childIds.length === 0) return 1;
-  // 1 header row + children. There is no trailing close row.
-  return 1 + node.childrenSum;
+  return 2 + node.childrenSum;
 }
 
 export function propagateSubtreeChange(nodes: TreeNode[], fromId: number) {
@@ -137,7 +136,7 @@ export function getLineAt(targetIdx: number, nodes: TreeNode[]): LineLookupResul
     const isContainer = node.type === 'object' || node.type === 'array';
     const transparent = isContainer && (node as ContainerNode).transparent === true;
     if (!transparent && remaining === 0) {
-      return { line: { id: curId, depth }, path };
+      return { line: { id: curId, depth, kind: 'open' }, path };
     }
 
     if (!isContainer || node.collapsed || node.childIds.length === 0) return null;
@@ -160,62 +159,76 @@ export function getLineAt(targetIdx: number, nodes: TreeNode[]): LineLookupResul
       remaining -= cc;
       lineIdx += cc;
     }
-    // With no close row, a valid index always lands on the header row or
-    // descends into a child; exhausting the children means the index was
-    // past the subtree.
-    if (!descended) return null;
+    if (!descended) {
+      if (!transparent && remaining === 0) {
+        return { line: { id: curId, depth, kind: 'close' }, path };
+      }
+      return null;
+    }
   }
 }
 
 export function nextLine(nodes: TreeNode[], line: LineCursor): LineCursor | null {
   const node = nodes[line.id]!;
   const isContainer = node.type === 'object' || node.type === 'array';
-  if (isContainer && !node.collapsed && (node as ContainerNode).childIds.length > 0) {
-    return { id: (node as ContainerNode).childIds[0]!, depth: line.depth + 1 };
+  if (
+    line.kind === 'open' &&
+    isContainer &&
+    !node.collapsed &&
+    node.childIds.length > 0
+  ) {
+    return { id: node.childIds[0]!, depth: line.depth + 1, kind: 'open' };
   }
   let curId = line.id;
-  let depth = line.depth;
+  const depth = line.depth;
   while (true) {
     const cur = nodes[curId]!;
     const parentId = cur.parentId;
     if (parentId === -1) return null;
     const parent = nodes[parentId] as ContainerNode;
     if (cur.siblingIdx < parent.childIds.length - 1) {
-      return { id: parent.childIds[cur.siblingIdx + 1]!, depth };
+      return { id: parent.childIds[cur.siblingIdx + 1]!, depth, kind: 'open' };
     }
-    // Last sibling: there is no close row to emit, so climb to an ancestor
-    // that has a next sibling. A non-transparent parent is one render level
-    // shallower than its children.
-    if (!parent.transparent) depth -= 1;
-    curId = parentId;
+    if (parent.transparent) {
+      // No close line to emit; recurse up to find the next sibling at a
+      // shallower level (or end the iteration).
+      curId = parentId;
+      continue;
+    }
+    return { id: parentId, depth: depth - 1, kind: 'close' };
   }
 }
 
 // Deepest last visible line of the subtree rooted at `id`. For a primitive
-// or collapsed/empty container this is the node's own header row. For an
-// expanded container it is the deepest last line of its last child.
+// or collapsed/empty container this is the node's own open row. For an
+// expanded container this is the node's close row (children come before it
+// but the close row is what visually terminates the subtree).
 function deepestLastLine(nodes: TreeNode[], id: number, depth: number): LineCursor {
   let curId = id;
-  let curDepth = depth;
+  const curDepth = depth;
   while (true) {
     const node = nodes[curId]!;
     const isContainer = node.type === 'object' || node.type === 'array';
-    if (!isContainer) return { id: curId, depth: curDepth };
+    if (!isContainer) return { id: curId, depth: curDepth, kind: 'open' };
     const c = node as ContainerNode;
     if (c.transparent) {
-      if (c.childIds.length === 0) return { id: curId, depth: curDepth };
+      if (c.childIds.length === 0) return { id: curId, depth: curDepth, kind: 'open' };
       curId = c.childIds[c.childIds.length - 1]!;
       continue;
     }
     if (c.collapsed || c.childIds.length === 0) {
-      return { id: curId, depth: curDepth };
+      return { id: curId, depth: curDepth, kind: 'open' };
     }
-    curId = c.childIds[c.childIds.length - 1]!;
-    curDepth += 1;
+    return { id: curId, depth: curDepth, kind: 'close' };
   }
 }
 
 export function prevLine(nodes: TreeNode[], line: LineCursor): LineCursor | null {
+  if (line.kind === 'close') {
+    const c = nodes[line.id] as ContainerNode;
+    const lastChild = c.childIds[c.childIds.length - 1]!;
+    return deepestLastLine(nodes, lastChild, line.depth + 1);
+  }
   let curId = line.id;
   const depth = line.depth;
   while (true) {
@@ -227,23 +240,24 @@ export function prevLine(nodes: TreeNode[], line: LineCursor): LineCursor | null
       const prevSiblingId = parent.childIds[cur.siblingIdx - 1]!;
       return deepestLastLine(nodes, prevSiblingId, depth);
     }
-    // First child: the previous line is the parent's own header row.
     if (parent.transparent) {
       curId = parentId;
       continue;
     }
-    return { id: parentId, depth: depth - 1 };
+    return { id: parentId, depth: depth - 1, kind: 'open' };
   }
 }
 
-// With no close rows every line is a header line — these stay as thin
-// wrappers so call sites keep reading as "skip to the next focusable line".
 export function nextOpenLine(nodes: TreeNode[], line: LineCursor): LineCursor | null {
-  return nextLine(nodes, line);
+  let cur: LineCursor | null = nextLine(nodes, line);
+  while (cur && cur.kind !== 'open') cur = nextLine(nodes, cur);
+  return cur;
 }
 
 export function prevOpenLine(nodes: TreeNode[], line: LineCursor): LineCursor | null {
-  return prevLine(nodes, line);
+  let cur: LineCursor | null = prevLine(nodes, line);
+  while (cur && cur.kind !== 'open') cur = prevLine(nodes, cur);
+  return cur;
 }
 
 export function firstOpenLine(nodes: TreeNode[]): LineCursor | null {
@@ -253,14 +267,14 @@ export function firstOpenLine(nodes: TreeNode[]): LineCursor | null {
   while (true) {
     const node = nodes[curId]!;
     const isContainer = node.type === 'object' || node.type === 'array';
-    if (!isContainer) return { id: curId, depth };
+    if (!isContainer) return { id: curId, depth, kind: 'open' };
     const c = node as ContainerNode;
     if (c.transparent) {
       if (c.childIds.length === 0) return null;
       curId = c.childIds[0]!;
       continue;
     }
-    return { id: curId, depth };
+    return { id: curId, depth, kind: 'open' };
   }
 }
 
@@ -271,7 +285,7 @@ export function lastOpenLine(nodes: TreeNode[]): LineCursor | null {
   while (true) {
     const node = nodes[curId]!;
     const isContainer = node.type === 'object' || node.type === 'array';
-    if (!isContainer) return { id: curId, depth };
+    if (!isContainer) return { id: curId, depth, kind: 'open' };
     const c = node as ContainerNode;
     if (c.transparent) {
       if (c.childIds.length === 0) return null;
@@ -279,7 +293,7 @@ export function lastOpenLine(nodes: TreeNode[]): LineCursor | null {
       continue;
     }
     if (c.collapsed || c.childIds.length === 0) {
-      return { id: curId, depth };
+      return { id: curId, depth, kind: 'open' };
     }
     curId = c.childIds[c.childIds.length - 1]!;
     depth += 1;
