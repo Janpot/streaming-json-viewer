@@ -13,9 +13,9 @@ export interface ContainerNode extends BaseNode {
   childIds: number[];
   childrenSum: number;
   collapsed: boolean;
-  /** When true, the container's own open/close rows are not rendered and
-   * its children appear at the parent's depth. Used to wrap multiple
-   * top-level JSONL records under a synthetic root. */
+  /** When true, the container's own header row is not rendered and its
+   * children appear at the parent's depth. Used to wrap multiple top-level
+   * JSONL records under a synthetic root. */
   transparent?: boolean;
 }
 
@@ -46,7 +46,6 @@ export type Status = 'idle' | 'streaming' | 'done' | 'error';
 export interface LineCursor {
   id: number;
   depth: number;
-  kind: 'open' | 'close';
 }
 
 export interface StickyEntry {

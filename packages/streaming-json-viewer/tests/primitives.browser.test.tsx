@@ -12,13 +12,12 @@ function Viewer({ value }: { value: unknown }) {
       <JsonViewer.Viewport style={{ width: 400, height: 200 }} data-testid="viewport">
         <JsonViewer.Content>
           {() => (
-            <JsonViewer.Group>
-              {() => (
-                <JsonViewer.Line>
-                  <JsonViewer.LineContent />
-                </JsonViewer.Line>
-              )}
-            </JsonViewer.Group>
+            <JsonViewer.Property>
+              <JsonViewer.Line>
+                <JsonViewer.LineContent />
+              </JsonViewer.Line>
+              <JsonViewer.Children />
+            </JsonViewer.Property>
           )}
         </JsonViewer.Content>
       </JsonViewer.Viewport>

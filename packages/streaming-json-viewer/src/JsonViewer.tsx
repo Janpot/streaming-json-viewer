@@ -30,7 +30,7 @@ import {
   prevOpenLine,
   propagateSubtreeChange,
 } from './tree';
-import { LineContext, ROW_HEIGHT, type LineContextValue } from './Line';
+import { LineContext, RenderTreeProvider, ROW_HEIGHT, type LineContextValue } from './Line';
 import { ParsedJson } from './sync';
 import type { ContainerNode, LineCursor } from './types';
 
@@ -147,32 +147,14 @@ export interface ContentProps {
 }
 
 /**
- * Slot/marker. The render-prop must return a `<JsonViewer.Group>` whose own
- * render-prop returns the row content. The library extracts the Group's props
- * (used to style the chain wrapper) and its render-prop (called once per
- * visible row + once per sticky pinned row, inside a LineContext provider).
+ * Slot/marker. Its render-prop is the per-node template: it must return a
+ * `<JsonViewer.Property>` composing a `<Line>` and a `<Children>`. The library
+ * calls it once per rendered row, inside a `LineContext` provider.
  */
 function Content(_props: ContentProps): null {
   return null;
 }
 Content.displayName = 'JsonViewer.Content';
-
-export type GroupProps = Omit<HTMLAttributes<HTMLDivElement>, 'children'> & {
-  children: (() => ReactNode) | ReactNode;
-};
-
-/**
- * Slot/marker for the chain wrapper. Returned by `<JsonViewer.Content>`'s
- * render-prop. Its props (`className`, `style`, `data-*`, ...) are applied to
- * each chain-wrapper `<div>` the library renders. Its `children` render-prop
- * is called once per visible row to produce the row content. If rendered
- * directly (dev / fallback), it returns `children()` (or `children` as JSX)
- * with no DOM of its own.
- */
-function Group({ children }: GroupProps): ReactNode {
-  return typeof children === 'function' ? (children as () => ReactNode)() : children;
-}
-Group.displayName = 'JsonViewer.Group';
 
 function findContentRenderer(children: ReactNode): (() => ReactNode) | null {
   let found: (() => ReactNode) | null = null;
@@ -211,19 +193,10 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   },
   forwardedRef,
 ) {
-  const contentRenderer = findContentRenderer(children);
-  if (!contentRenderer) {
+  const renderRow = findContentRenderer(children);
+  if (!renderRow) {
     throw new Error('JsonViewer.Viewport requires a JsonViewer.Content child');
   }
-  const groupElement = contentRenderer();
-  if (!isValidElement(groupElement) || groupElement.type !== Group) {
-    throw new Error('JsonViewer.Content render-prop must return a JsonViewer.Group element');
-  }
-  const { children: rowRenderer, ...groupProps } = groupElement.props as GroupProps;
-  if (typeof rowRenderer !== 'function') {
-    throw new Error('JsonViewer.Group requires a render-prop child');
-  }
-  const renderRow = rowRenderer as () => ReactNode;
   const { nodes, focusedId, setFocused, toggleCollapse, instanceId, virtualized, sticky } =
     useRoot();
   const totalLines = nodes.length === 0 ? 0 : nodes[0]!.subtreeLines;
@@ -360,7 +333,7 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
 
     const startCursor: LineCursor | null =
       focusedId !== null && nodes[focusedId]
-        ? { id: focusedId, depth: getRenderDepth(nodes, focusedId), kind: 'open' }
+        ? { id: focusedId, depth: getRenderDepth(nodes, focusedId) }
         : firstOpenLine(nodes);
     if (!startCursor) return;
     const node = nodes[startCursor.id]!;
@@ -557,14 +530,15 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // inside one absolutely-positioned container whose top is the sole
   // factor-affected coordinate (see `mainContent`). Non-window siblings are
   // skipped with NO spacer; the bulk skip is compensated by that container's
-  // top. Container open rows are `position:sticky` — CSS pins the ancestor
-  // chain and does the push-up hand-off natively (the wrapper is a plain
-  // in-flow block whose height is the sum of its rows; it extends past the
-  // viewport while the window is inside it, so the header stays pinned until
-  // the real close row enters the window). Every other row is a static
-  // fixed-height block. A node is rendered iff its line span overlaps the
-  // window; an ancestor container whose subtree spans the window still emits
-  // its (sticky) open row even though that row's line is above the window.
+  // top. Container header rows are `position:sticky` — CSS pins the ancestor
+  // chain and does the push-up hand-off natively (the `Property` wrapper is a
+  // plain in-flow block whose height is the sum of its rows; it extends past
+  // the viewport while the window is inside it, so the header stays pinned
+  // until the subtree's last descendant scrolls past). Every other row is a
+  // static fixed-height block. A node is rendered iff its line span overlaps
+  // the window; an ancestor container whose subtree spans the window still
+  // emits its (sticky) header row even though that row's line is above the
+  // window.
   const overlapsWindow = (line: number, sub: number) =>
     line + sub > startIdx && line < endIdx;
 
@@ -580,7 +554,7 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     const isTransparent = c?.transparent === true;
     const parent = node.parentId >= 0 ? nodes[node.parentId]! : null;
 
-    // Transparent container: no own rows; pass children through at same depth.
+    // Transparent container: no own row; pass children through at same depth.
     if (isExpanded && isTransparent) {
       const out: ReactNode[] = [];
       let cursor = lineIdx;
@@ -593,138 +567,57 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       return out.length > 0 ? <>{out}</> : null;
     }
 
-    // Toggleable container (non-transparent, has children). Always renders a
-    // wrapper — even collapsed — so the open row's <Trigger> stays mounted
-    // across toggles (CSS rotate transition on `data-state`).
-    const isToggleable = c !== null && !isTransparent && c.childIds.length > 0;
-    if (isToggleable) {
-      const collapsed = c!.collapsed;
-      const closeLineIdx = lineIdx + subtree - 1;
-      // `pinned` (ancestor chain currently covering the viewport) only drives
-      // the `data-sticky` highlight, the deepest-pinned marker, and the
-      // collapse-anchor toggle — not positioning (every open row is sticky).
-      const pinned = pinnedSet.has(id);
+    // Non-transparent node: a single header row, optionally followed by a
+    // `Children` group of recursively-rendered descendants. A leaf row whose
+    // own line is outside the window is dropped; an expanded container is kept
+    // (its subtree overlaps the window) so its sticky header stays mounted.
+    if (!isExpanded && (lineIdx < startIdx || lineIdx >= endIdx)) return null;
 
-      const openCtx: LineContextValue = {
-        node,
-        parent,
-        kind: 'open',
-        depth,
-        lineIdx,
-        isSticky: sticky && pinned && (lineIdx - depth) * ROW_HEIGHT < docScrollTop,
-        isStickyLast: sticky && id === deepestVisuallyStickyId,
-        position: sticky ? 'sticky' : 'static',
-        top: sticky
-          ? 'calc(var(--json-viewer-depth) * var(--json-viewer-line-height))'
-          : undefined,
-        zIndex: sticky ? 100 - depth : undefined,
-        toggle: pinned
-          ? () => handleStickyToggle(id, lineIdx, depth)
-          : () => toggleCollapse(id),
-        isFocused: id === effectiveFocusedId,
-        hasFocus: id === effectiveFocusedId && hasFocusWithin,
-        focus: () => moveFocus(id),
-        syncFocus: () => setFocused(id),
-        lineId: `${instanceId}-line-${id}`,
-      };
+    // `pinned` (ancestor chain currently covering the viewport) drives the
+    // `data-sticky` highlight, the deepest-pinned marker, and the
+    // collapse-anchor toggle. Only container rows that have children are
+    // `position:sticky`; primitives and empty containers are static.
+    const pinned = pinnedSet.has(id);
+    const stickyRow = sticky && c !== null && c.childIds.length > 0;
 
-      const interior: ReactNode[] = [];
-      let closeNode: ReactNode = null;
-      if (!collapsed) {
-        let cursor = lineIdx + 1;
-        for (const cid of c!.childIds) {
-          const child = nodes[cid]!;
-          const r = renderNode(cid, cursor, depth + 1);
-          if (r != null) interior.push(r);
-          cursor += child.subtreeLines;
-        }
-
-        if (closeLineIdx >= startIdx && closeLineIdx < endIdx) {
-          const closeCtx: LineContextValue = {
-            node,
-            parent,
-            kind: 'close',
-            depth,
-            lineIdx: closeLineIdx,
-            isSticky: false,
-            isStickyLast: false,
-            position: 'static',
-            // Negative bottom margin pulls the wrapper's content-box bottom up
-            // to this close row's top; the wrapper's compensating
-            // `padding-bottom` (below) restores the border box so flow height
-            // is unchanged. Net: sticky (clamped to the content box) hands the
-            // open header off one row earlier. Skipped entirely when sticky is
-            // off (no header to hand off, so no margin/padding pair needed).
-            marginBottom: sticky ? 'calc(-1 * var(--json-viewer-line-height))' : undefined,
-            toggle: () => toggleCollapse(id),
-            isFocused: false,
-            hasFocus: false,
-            focus: () => moveFocus(id),
-            syncFocus: () => setFocused(id),
-            lineId: `${instanceId}-line-${id}`,
-          };
-          closeNode = (
-            <LineContext.Provider key={`${id}-close`} value={closeCtx}>
-              {renderRow()}
-            </LineContext.Provider>
-          );
-        }
-      }
-
-      return (
-        <div
-          {...groupProps}
-          key={`w-${id}`}
-          data-depth={depth}
-          style={{
-            ...(groupProps.style ?? {}),
-            // Inherited by the open row so it composes its sticky inset as
-            // calc(var(--json-viewer-depth) * var(--json-viewer-line-height)).
-            '--json-viewer-depth': depth,
-            // Paired with the close row's negative bottom margin: padding
-            // restores the border box (flow height unchanged for following
-            // siblings) while the content box ends at the close row's top, so
-            // CSS sticky's push-up hand-off fires one line-height earlier.
-            // Only when the close row is in flow here. box-sizing explicit so
-            // a consumer global reset can't change how the padding composes.
-            // Gated on `sticky`: it solely compensates the close row's
-            // negative margin, which is itself absent when sticky is off.
-            ...(sticky && closeNode != null
-              ? {
-                  boxSizing: 'border-box' as const,
-                  paddingBottom: 'var(--json-viewer-line-height)',
-                }
-              : null),
-          } as CSSProperties}
-        >
-          <LineContext.Provider value={openCtx}>{renderRow()}</LineContext.Provider>
-          {interior}
-          {closeNode}
-        </div>
-      );
-    }
-
-    // Single in-flow row: primitive, empty container, or collapsed leaf.
-    if (lineIdx < startIdx || lineIdx >= endIdx) return null;
-    const rowCtx: LineContextValue = {
+    const openCtx: LineContextValue = {
       node,
       parent,
-      kind: 'open',
       depth,
       lineIdx,
-      isSticky: false,
-      isStickyLast: false,
-      position: 'static',
-      toggle: c ? () => toggleCollapse(id) : () => {},
+      isSticky: sticky && pinned && (lineIdx - depth) * ROW_HEIGHT < docScrollTop,
+      isStickyLast: sticky && id === deepestVisuallyStickyId,
+      position: stickyRow ? 'sticky' : 'static',
+      top: stickyRow
+        ? 'calc(var(--json-viewer-depth) * var(--json-viewer-line-height))'
+        : undefined,
+      zIndex: stickyRow ? 100 - depth : undefined,
+      toggle: pinned
+        ? () => handleStickyToggle(id, lineIdx, depth)
+        : () => toggleCollapse(id),
       isFocused: id === effectiveFocusedId,
       hasFocus: id === effectiveFocusedId && hasFocusWithin,
       focus: () => moveFocus(id),
       syncFocus: () => setFocused(id),
       lineId: `${instanceId}-line-${id}`,
     };
+
+    let interior: ReactNode = null;
+    if (isExpanded) {
+      const childNodes: ReactNode[] = [];
+      let cursor = lineIdx + 1;
+      for (const cid of c!.childIds) {
+        const child = nodes[cid]!;
+        const r = renderNode(cid, cursor, depth + 1);
+        if (r != null) childNodes.push(r);
+        cursor += child.subtreeLines;
+      }
+      interior = childNodes;
+    }
+
     return (
-      <LineContext.Provider key={`r-${id}`} value={rowCtx}>
-        {renderRow()}
+      <LineContext.Provider key={`p-${id}`} value={openCtx}>
+        <RenderTreeProvider value={{ interior }}>{renderRow()}</RenderTreeProvider>
       </LineContext.Provider>
     );
   };
@@ -843,5 +736,5 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   });
 });
 
-export { Root, Viewport, Content, Group };
-export { Line, Trigger, LineContent } from './Line';
+export { Root, Viewport, Content };
+export { Line, Trigger, LineContent, Property, Children } from './Line';

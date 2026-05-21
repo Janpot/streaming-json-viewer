@@ -69,16 +69,15 @@ export function TestViewer({
           >
             <JsonViewer.Content>
               {() => (
-                <JsonViewer.Group className="tv-group">
-                  {() => (
-                    <JsonViewer.Line className="tv-line">
-                      <JsonViewer.Trigger className="tv-trigger">
-                        <Chevron />
-                      </JsonViewer.Trigger>
-                      <JsonViewer.LineContent />
-                    </JsonViewer.Line>
-                  )}
-                </JsonViewer.Group>
+                <JsonViewer.Property className="tv-property">
+                  <JsonViewer.Line className="tv-line">
+                    <JsonViewer.Trigger className="tv-trigger">
+                      <Chevron />
+                    </JsonViewer.Trigger>
+                    <JsonViewer.LineContent />
+                  </JsonViewer.Line>
+                  <JsonViewer.Children className="tv-group" />
+                </JsonViewer.Property>
               )}
             </JsonViewer.Content>
           </JsonViewer.Viewport>

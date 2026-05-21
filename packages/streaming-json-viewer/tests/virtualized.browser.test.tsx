@@ -13,13 +13,12 @@ function Viewer({ value, virtualized }: { value: unknown; virtualized?: boolean 
       >
         <JsonViewer.Content>
           {() => (
-            <JsonViewer.Group>
-              {() => (
-                <JsonViewer.Line>
-                  <JsonViewer.LineContent />
-                </JsonViewer.Line>
-              )}
-            </JsonViewer.Group>
+            <JsonViewer.Property>
+              <JsonViewer.Line>
+                <JsonViewer.LineContent />
+              </JsonViewer.Line>
+              <JsonViewer.Children />
+            </JsonViewer.Property>
           )}
         </JsonViewer.Content>
       </JsonViewer.Viewport>
@@ -27,14 +26,14 @@ function Viewer({ value, virtualized }: { value: unknown; virtualized?: boolean 
   );
 }
 
-// Top-level array of 200 small numbers. The user array becomes one open row
-// (treeitem), 200 item rows, and one close row (aria-hidden / not a treeitem),
-// for 201 treeitems and a 202-line document (~4444 px at ROW_HEIGHT=22).
+// Top-level array of 200 small numbers — one header row (treeitem) plus 200
+// item rows, for 201 treeitems and a 201-line document (~4422 px at
+// ROW_HEIGHT=22). The viewer renders no close rows.
 function makeBigArray(count = 200): number[] {
   return Array.from({ length: count }, (_, i) => i);
 }
 const TOTAL_TREEITEMS = 201;
-const SPACER_HEIGHT = 202 * 22;
+const SPACER_HEIGHT = 201 * 22;
 
 describe('virtualized prop', () => {
   test('virtualized={true}: only a windowed slice mounts', async () => {
@@ -82,12 +81,14 @@ describe('virtualized prop', () => {
     await settle();
     const viewport = screen.getByTestId('viewport').element() as HTMLDivElement;
     const before = viewport.querySelectorAll('[role="treeitem"]').length;
-    // Click the `outer` open row to collapse it.
+    // Click the `outer` header row to collapse it. Match the treeitem whose
+    // own row (its first child) is the `outer` key — the root treeitem's
+    // textContent also contains "outer" via its descendants.
     const outer = Array.from(
       viewport.querySelectorAll<HTMLElement>('[role="treeitem"]'),
-    ).find((el) => el.textContent?.includes('outer'));
+    ).find((el) => el.firstElementChild?.textContent?.includes('outer'));
     expect(outer).toBeTruthy();
-    await userEvent.click(outer!);
+    await userEvent.click(outer!.firstElementChild as HTMLElement);
     await settle();
     const after = viewport.querySelectorAll('[role="treeitem"]').length;
     expect(after).toBeLessThan(before);

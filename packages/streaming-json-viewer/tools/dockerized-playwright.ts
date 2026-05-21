@@ -262,16 +262,45 @@ async function ensureDockerDaemon(): Promise<void> {
   }
 }
 
+/**
+ * Docker `--platform` for the host architecture. The MS Playwright image is
+ * multi-arch; pinning this keeps Docker from running (or a stale cache from
+ * keeping) a non-native image under emulation — on Apple Silicon, Rosetta
+ * translates an amd64 image's x86 Chromium and makes heavy renders
+ * pathologically slow (factor>1 layouts blow the test timeout).
+ */
+function hostDockerPlatform(): string {
+  const arch =
+    process.arch === 'x64' ? 'amd64' : process.arch === 'arm64' ? 'arm64' : process.arch;
+  return `linux/${arch}`;
+}
+
 async function ensureImage(image: string): Promise<void> {
+  const platform = hostDockerPlatform();
+  const wantArch = platform.slice('linux/'.length);
   try {
-    await execFileAsync('docker', ['image', 'inspect', image]);
-    return;
+    const { stdout } = await execFileAsync('docker', [
+      'image',
+      'inspect',
+      image,
+      '--format',
+      '{{.Architecture}}',
+    ]);
+    if (stdout.trim() === wantArch) return;
+    // Cached image is the wrong architecture (e.g. an amd64 image on an
+    // arm64 host — Chromium would run under emulation). Re-pull the native
+    // variant; `docker pull --platform` repoints the local tag.
+    console.log(
+      `[dockerized-playwright] Cached ${image} is ${stdout.trim()}, re-pulling ${wantArch}...`,
+    );
   } catch {
     // not present locally
+    console.log(`[dockerized-playwright] Pulling ${image} (one-time)...`);
   }
-  console.log(`[dockerized-playwright] Pulling ${image} (one-time)...`);
   await new Promise<void>((resolve, reject) => {
-    const child = spawn('docker', ['pull', image], { stdio: 'inherit' });
+    const child = spawn('docker', ['pull', '--platform', platform, image], {
+      stdio: 'inherit',
+    });
     child.once('error', reject);
     child.once('exit', (code) => {
       if (code === 0) resolve();
@@ -311,6 +340,9 @@ async function startContainer(image: string, name: string, hostPort: number): Pr
     '--rm',
     '--name',
     name,
+    // Run the host-native image — never an emulated (Rosetta) browser.
+    '--platform',
+    hostDockerPlatform(),
     '--publish',
     `127.0.0.1:${hostPort}:${SERVER_PORT_IN_CONTAINER}`,
     '--init',

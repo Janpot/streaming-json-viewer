@@ -4,7 +4,7 @@ import { userEvent } from 'vitest/browser';
 import { TestViewer } from './helpers/TestViewer';
 import { accessibleText } from './helpers/aria';
 import { makeMediumFixture } from './helpers/fixtures';
-import { focusedRow, tabIntoTree } from './helpers/focus';
+import { focusedRow, lineOf, tabIntoTree } from './helpers/focus';
 import { controlledStream } from './helpers/streams';
 import { waitForStatus } from './helpers/wait';
 
@@ -46,11 +46,11 @@ describe('accessibility', () => {
     await expect.element(usersRow).toHaveAttribute('aria-expanded', 'true');
     expect(idRows.elements().length).toBeGreaterThan(0);
 
-    await userEvent.click(usersRow);
+    await userEvent.click(lineOf(usersRow.element()));
     await expect.element(usersRow).toHaveAttribute('aria-expanded', 'false');
     expect(idRows.elements()).toHaveLength(0);
 
-    await userEvent.click(usersRow);
+    await userEvent.click(lineOf(usersRow.element()));
     await expect.element(usersRow).toHaveAttribute('aria-expanded', 'true');
     expect(idRows.elements().length).toBeGreaterThan(0);
   });
@@ -70,8 +70,9 @@ describe('accessibility', () => {
     await expect.element(titleRow).toHaveAttribute('aria-level', '2');
     const usersRow = screen.getByRole('treeitem', { name: /users/ });
     await expect.element(usersRow).toHaveAttribute('aria-level', '2');
-    // Each user object is inside the users array, one level deeper.
-    const firstUserObject = screen.getByRole('treeitem').filter({ hasText: '4 keys' }).first();
+    // Each user object is inside the users array, one level deeper. A user
+    // object has 4 keys → its accessible name is "4 keys".
+    const firstUserObject = screen.getByRole('treeitem', { name: '4 keys' }).first();
     await expect.element(firstUserObject).toHaveAttribute('aria-level', '3');
   });
 
@@ -83,27 +84,23 @@ describe('accessibility', () => {
     const usersRow = screen.getByRole('treeitem', { name: /users/ });
     await expect.element(usersRow).toHaveAttribute('aria-setsize', '2');
     await expect.element(usersRow).toHaveAttribute('aria-posinset', '2');
-    // Each user object is one of 5 in the users array.
-    const userObjects = screen.getByRole('treeitem').filter({ hasText: '4 keys' });
+    // Each user object is one of 5 in the users array (accessible name "4 keys").
+    const userObjects = screen.getByRole('treeitem', { name: '4 keys' });
     expect(userObjects.elements()).toHaveLength(5);
     const third = userObjects.nth(2);
     await expect.element(third).toHaveAttribute('aria-setsize', '5');
     await expect.element(third).toHaveAttribute('aria-posinset', '3');
   });
 
-  test('every aria-hidden row is also role=presentation', async () => {
-    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+  test('the children of a container are wrapped in a role=group', async () => {
+    // Tall viewer so all 5 user objects render without virtualization clipping.
+    const screen = await render(<TestViewer value={makeMediumFixture()} height={1400} />);
     await waitForStatus('done');
-    const viewport = screen.getByTestId('tv-viewport').element() as HTMLElement;
-    // Close rows are the only aria-hidden rows the viewer emits. Walking by
-    // aria-hidden (rather than a structural marker) checks the contract from
-    // the AT's perspective: anything hidden from it must also have a
-    // presentation role so it is fully excluded from the tree.
-    const hiddenRows = viewport.querySelectorAll('div[aria-hidden="true"]');
-    expect(hiddenRows.length).toBeGreaterThan(0);
-    for (const el of Array.from(hiddenRows)) {
-      expect(el.getAttribute('role')).toBe('presentation');
-    }
+    const usersRow = screen.getByRole('treeitem', { name: /users/ }).element() as HTMLElement;
+    // The `users` treeitem owns a single `role=group` holding its child rows.
+    const group = usersRow.querySelector(':scope > [role="group"]');
+    expect(group).not.toBeNull();
+    expect(group!.querySelectorAll(':scope > [role="treeitem"]').length).toBe(5);
   });
 
   test('exactly one row holds tabindex=0 (roving tabindex)', async () => {

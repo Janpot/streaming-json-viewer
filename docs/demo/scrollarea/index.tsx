@@ -17,16 +17,15 @@ export default function Demo() {
         <ScrollArea.Viewport render={<JsonViewer.Viewport className={styles.viewport} />}>
           <JsonViewer.Content>
             {() => (
-              <JsonViewer.Group>
-                {() => (
-                  <JsonViewer.Line className={styles.line}>
-                    <JsonViewer.Trigger className={styles.trigger}>
-                      <Chevron />
-                    </JsonViewer.Trigger>
-                    <JsonViewer.LineContent />
-                  </JsonViewer.Line>
-                )}
-              </JsonViewer.Group>
+              <JsonViewer.Property className={styles.property}>
+                <JsonViewer.Line className={styles.line}>
+                  <JsonViewer.Trigger className={styles.trigger}>
+                    <Chevron />
+                  </JsonViewer.Trigger>
+                  <JsonViewer.LineContent />
+                </JsonViewer.Line>
+                <JsonViewer.Children />
+              </JsonViewer.Property>
             )}
           </JsonViewer.Content>
         </ScrollArea.Viewport>

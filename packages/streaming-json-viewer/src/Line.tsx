@@ -6,7 +6,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from 'react';
-import type { ContainerNode, LineCursor, PrimitiveNode, TreeNode } from './types';
+import type { ContainerNode, PrimitiveNode, TreeNode } from './types';
 
 export const ROW_HEIGHT = 22;
 export const INDENT = 16;
@@ -15,22 +15,16 @@ const TRIGGER_WIDTH = 14;
 export interface LineContextValue {
   node: TreeNode;
   parent: TreeNode | null;
-  kind: LineCursor['kind'];
   depth: number;
   lineIdx: number;
   isSticky: boolean;
   isStickyLast: boolean;
-  /** Rows are in normal flow. Container open rows are `sticky` (pinned at
+  /** Rows are in normal flow. Container header rows are `sticky` (pinned at
    * `top`); every other row is `static`. */
   position: 'sticky' | 'static';
-  /** Sticky inset for open rows only:
+  /** Sticky inset for header rows only:
    * `calc(var(--json-viewer-depth) * var(--json-viewer-line-height))`. */
   top?: string;
-  /** Bottom margin (CSS length). Set only on the close row to a negative
-   * line-height: with the wrapper's compensating `padding-bottom` it shrinks
-   * the sticky containing block's content box to the close row's top so the
-   * push-up hand-off fires one row earlier, without changing flow height. */
-  marginBottom?: string;
   zIndex?: number;
   toggle: () => void;
   /** True for the row that owns the tab stop (`tabIndex=0`). Stays set even
@@ -52,10 +46,18 @@ export const LineContext = createContext<LineContextValue | null>(null);
 export function useLine(): LineContextValue {
   const ctx = useContext(LineContext);
   if (!ctx) {
-    throw new Error('useLine must be used inside a JsonViewer.Content row render');
+    throw new Error('useLine must be used inside a JsonViewer.Content render');
   }
   return ctx;
 }
+
+/** Carries the recursively-rendered child rows of the current node so
+ * `<JsonViewer.Children>` can slot them into its `role="group"`. Internal. */
+interface RenderTreeValue {
+  interior: ReactNode;
+}
+const RenderTreeContext = createContext<RenderTreeValue>({ interior: null });
+export const RenderTreeProvider = RenderTreeContext.Provider;
 
 interface LineShape {
   isContainer: boolean;
@@ -64,12 +66,12 @@ interface LineShape {
   isToggleable: boolean;
 }
 
-function getLineShape({ node, kind }: LineContextValue): LineShape {
+function getLineShape({ node }: LineContextValue): LineShape {
   const isContainer = node.type === 'object' || node.type === 'array';
   const c = isContainer ? (node as ContainerNode) : null;
   const empty = c ? c.childIds.length === 0 : false;
   const collapsed = c ? c.collapsed : false;
-  const isToggleable = isContainer && !empty && kind !== 'close';
+  const isToggleable = isContainer && !empty;
   return { isContainer, empty, collapsed, isToggleable };
 }
 
@@ -118,117 +120,85 @@ function countLabel(node: ContainerNode, count: number): string {
   return count === 1 ? 'key' : 'keys';
 }
 
-/**
- * True when this row visually terminates a value that has a following sibling
- * in its parent container — i.e., the rendered JSON needs a trailing comma
- * after this row's value. Skipped under a transparent parent (e.g. JSONL
- * records, which are not comma-separated).
- */
-function needsTrailingComma(ctx: LineContextValue): boolean {
-  const { node, parent, kind } = ctx;
-  if (!parent || (parent.type !== 'object' && parent.type !== 'array')) return false;
-  const p = parent as ContainerNode;
-  if (p.transparent) return false;
-  if (node.siblingIdx >= p.childIds.length - 1) return false;
-  if (kind === 'close') return true;
-  const isContainer = node.type === 'object' || node.type === 'array';
-  if (!isContainer) return true;
-  const c = node as ContainerNode;
-  return c.collapsed || c.childIds.length === 0;
-}
-
-const Comma = () => (
-  <span data-token="punctuation" aria-hidden="true">
-    ,
-  </span>
-);
-
 export type LineContentProps = Omit<HTMLAttributes<HTMLSpanElement>, 'children'>;
 
 /**
  * Renders the tokenized content of a row inside a `<span data-token="content">`.
  * Emits per-token spans (`data-token="property" | "punctuation" | "bracket" |
  * "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`).
+ *
+ * The viewer renders a chrome-free tree: no trailing commas, and brackets only
+ * appear for collapsed (`{…}`) or empty (`{}`) containers — an expanded
+ * container's header is just its key and child count.
  */
 export function LineContent(props: LineContentProps) {
   const ctx = useLine();
-  const { node, parent, kind } = ctx;
+  const { node, parent } = ctx;
   const { isContainer, empty, collapsed } = getLineShape(ctx);
-  const showKey = kind !== 'close' && parent && parent.type === 'object' && node.key !== null;
+  const showKey = parent != null && parent.type === 'object' && node.key !== null;
 
-  const trailingComma = needsTrailingComma(ctx);
+  const keyPrefix = showKey && (
+    <>
+      <span data-token="property">&quot;{node.key}&quot;</span>
+      <span data-token="punctuation" aria-hidden="true">
+        :{' '}
+      </span>
+    </>
+  );
 
   let content: ReactNode;
-  if (kind === 'close') {
-    const close = node.type === 'object' ? '}' : ']';
-    content = (
-      <>
-        <span data-token="bracket" aria-hidden="true">
-          {close}
-        </span>
-        {trailingComma && <Comma />}
-      </>
-    );
-  } else if (isContainer) {
+  if (isContainer) {
     const c = node as ContainerNode;
     const open = node.type === 'object' ? '{' : '[';
     const close = node.type === 'object' ? '}' : ']';
     const count = c.childIds.length;
     const label = countLabel(c, count);
-    content = (
-      <>
-        {showKey && (
-          <>
-            <span data-token="property">&quot;{node.key}&quot;</span>
-            <span data-token="punctuation" aria-hidden="true">
-              :{' '}
-            </span>
-          </>
-        )}
-        <span data-token="bracket" aria-hidden="true">
-          {open}
-        </span>
-        {empty ? (
-          <>
-            <span data-token="bracket" aria-hidden="true">
-              {close}
-            </span>
-            {trailingComma && <Comma />}
-          </>
-        ) : collapsed ? (
-          <>
-            <span data-token="ellipsis" aria-hidden="true">
-              …
-            </span>
-            <span data-token="bracket" aria-hidden="true">
-              {close}
-            </span>
-            {trailingComma && <Comma />}
-            <span data-token="count">
-              {count} {label}
-            </span>
-          </>
-        ) : (
+    if (empty) {
+      content = (
+        <>
+          {keyPrefix}
+          <span data-token="bracket" aria-hidden="true">
+            {open}
+          </span>
+          <span data-token="bracket" aria-hidden="true">
+            {close}
+          </span>
+        </>
+      );
+    } else if (collapsed) {
+      content = (
+        <>
+          {keyPrefix}
+          <span data-token="bracket" aria-hidden="true">
+            {open}
+          </span>
+          <span data-token="ellipsis" aria-hidden="true">
+            …
+          </span>
+          <span data-token="bracket" aria-hidden="true">
+            {close}
+          </span>
           <span data-token="count">
             {count} {label}
           </span>
-        )}
-      </>
-    );
+        </>
+      );
+    } else {
+      content = (
+        <>
+          {keyPrefix}
+          <span data-token="count">
+            {count} {label}
+          </span>
+        </>
+      );
+    }
   } else {
     const { token, text } = formatPrimitive(node as PrimitiveNode);
     content = (
       <>
-        {showKey && (
-          <>
-            <span data-token="property">&quot;{node.key}&quot;</span>
-            <span data-token="punctuation" aria-hidden="true">
-              :{' '}
-            </span>
-          </>
-        )}
+        {keyPrefix}
         <span data-token={token}>{text}</span>
-        {trailingComma && <Comma />}
       </>
     );
   }
@@ -242,44 +212,24 @@ export function LineContent(props: LineContentProps) {
 export type LineProps = HTMLAttributes<HTMLDivElement> & { children: ReactNode };
 
 /**
- * Row wrapper. Owns row positioning (absolute or sticky), indent padding, and
- * row-level state via data attributes (`data-type`, `data-collapsed`,
- * `data-empty`, `data-clickable`, `data-focused`, `data-sticky`,
- * `data-sticky-last`). Children are required: compose
- * `<Trigger>` and `<LineContent>` (or a custom equivalent) inside.
- *
- * For accessibility, open rows render as `role="treeitem"` with
- * `aria-level`/`aria-setsize`/`aria-posinset` and (for containers)
- * `aria-expanded`. Close rows are `aria-hidden` and excluded from the AT tree
- * — the container's open row is the single treeitem for the node. Roving
- * tabindex (`tabIndex=0` on the focused row, `-1` elsewhere) keeps Tab
- * escaping the viewer.
+ * The visual row. A plain `<div>` carrying the indent padding, fixed height,
+ * sticky positioning (container header rows are `position:sticky`), and the
+ * row-state data attributes (`data-type`, `data-collapsed`, `data-empty`,
+ * `data-clickable`, `data-focused`, `data-sticky`, `data-sticky-last`).
+ * Clicking anywhere on the row focuses it and toggles the container (when
+ * toggleable). Children are required — compose `<Trigger>` and `<LineContent>`
+ * (or your own equivalents) inside. The ARIA treeitem semantics live on the
+ * surrounding `<Property>`, not here.
  */
-export function Line({ className, style, onClick, onFocus, children, ...rest }: LineProps) {
+export function Line({ className, style, onClick, children, ...rest }: LineProps) {
   const ctx = useLine();
-  const {
-    node,
-    parent,
-    kind,
-    depth,
-    toggle,
-    position,
-    top,
-    marginBottom,
-    zIndex,
-    isSticky,
-    isStickyLast,
-    isFocused,
-    hasFocus,
-    focus,
-    syncFocus,
-    lineId,
-  } = ctx;
-  const { empty, collapsed, isContainer, isToggleable } = getLineShape(ctx);
+  const { depth, toggle, position, top, zIndex, isSticky, isStickyLast, hasFocus, focus } =
+    ctx;
+  const { isToggleable } = getLineShape(ctx);
   // Rows are in normal document flow as exact fixed-height blocks: the height
   // comes from the single `--json-viewer-line-height` variable (the JS
   // ROW_HEIGHT), inline so content/consumer line-height can't change the box
-  // and the flow stack can't drift vs the scrollbar. Container open rows are
+  // and the flow stack can't drift vs the scrollbar. Container header rows are
   // `position:sticky` (pinned at `top`); all other rows are `static`.
   const isStickyPos = position === 'sticky';
   const mergedStyle: CSSProperties = {
@@ -289,54 +239,93 @@ export function Line({ className, style, onClick, onFocus, children, ...rest }: 
     top: isStickyPos ? top : undefined,
     height: 'var(--json-viewer-line-height)',
     boxSizing: 'border-box',
-    marginBottom,
     zIndex: isStickyPos ? zIndex : undefined,
-  };
-
-  const isClose = kind === 'close';
-  const ariaProps: HTMLAttributes<HTMLDivElement> = isClose
-    ? { role: 'presentation', 'aria-hidden': true }
-    : {
-        role: 'treeitem',
-        'aria-level': depth + 1,
-        'aria-setsize':
-          parent && (parent.type === 'object' || parent.type === 'array')
-            ? (parent as ContainerNode).childIds.length
-            : 1,
-        'aria-posinset': node.parentId === -1 ? 1 : node.siblingIdx + 1,
-        ...(isContainer && !empty ? { 'aria-expanded': !collapsed } : null),
-      };
-
-  const handleFocus: FocusEventHandler<HTMLDivElement> = (e) => {
-    onFocus?.(e);
-    if (!isClose) syncFocus();
   };
 
   return (
     <div
-      id={isClose ? undefined : lineId}
       className={className}
       style={mergedStyle}
-      data-type={node.type}
-      data-collapsed={collapsed ? '' : undefined}
-      data-empty={empty ? '' : undefined}
       data-clickable={isToggleable ? '' : undefined}
-      data-focused={!isClose && hasFocus ? '' : undefined}
+      data-focused={hasFocus ? '' : undefined}
       data-sticky={isSticky ? '' : undefined}
       data-sticky-last={isStickyLast ? '' : undefined}
-      tabIndex={isClose ? -1 : isFocused ? 0 : -1}
-      {...ariaProps}
       onClick={(e) => {
         onClick?.(e);
         if (!e.defaultPrevented) {
-          if (!isClose) focus();
+          focus();
           if (isToggleable) toggle();
         }
       }}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+}
+
+export type PropertyProps = HTMLAttributes<HTMLDivElement> & { children: ReactNode };
+
+/**
+ * The per-node template, returned by `<JsonViewer.Content>`'s render-prop.
+ * Renders the `role="treeitem"` element and owns the tree semantics:
+ * `aria-level`/`aria-setsize`/`aria-posinset`/`aria-expanded`, the roving
+ * `tabIndex`, the focusable `id`, and `data-depth`. Compose a `<Line>` and a
+ * `<Children>` inside it.
+ */
+export function Property({ children, style, onFocus, ...rest }: PropertyProps) {
+  const ctx = useLine();
+  const { node, parent, depth, lineId, isFocused, syncFocus } = ctx;
+  const { isContainer, empty, collapsed } = getLineShape(ctx);
+
+  const handleFocus: FocusEventHandler<HTMLDivElement> = (e) => {
+    onFocus?.(e);
+    // Focus bubbles; only act when this treeitem itself was focused, not a
+    // descendant treeitem nested in our `Children` group.
+    if (e.target === e.currentTarget) syncFocus();
+  };
+
+  const ariaExpanded = isContainer && !empty ? { 'aria-expanded': !collapsed } : null;
+
+  return (
+    <div
+      id={lineId}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-setsize={
+        parent && (parent.type === 'object' || parent.type === 'array')
+          ? (parent as ContainerNode).childIds.length
+          : 1
+      }
+      aria-posinset={node.parentId === -1 ? 1 : node.siblingIdx + 1}
+      {...ariaExpanded}
+      tabIndex={isFocused ? 0 : -1}
+      data-type={node.type}
+      data-collapsed={collapsed ? '' : undefined}
+      data-empty={empty ? '' : undefined}
+      data-depth={depth}
+      style={{ '--json-viewer-depth': depth, ...style } as CSSProperties}
       onFocus={handleFocus}
       {...rest}
     >
       {children}
+    </div>
+  );
+}
+
+export type ChildrenProps = HTMLAttributes<HTMLDivElement>;
+
+/**
+ * Slot for a node's children. Renders a `role="group"` element wrapping the
+ * child rows the library produced for the current node — nothing for
+ * primitives, empty containers, or collapsed containers.
+ */
+export function Children(props: ChildrenProps) {
+  const { interior } = useContext(RenderTreeContext);
+  if (interior == null) return null;
+  return (
+    <div role="group" {...props}>
+      {interior}
     </div>
   );
 }

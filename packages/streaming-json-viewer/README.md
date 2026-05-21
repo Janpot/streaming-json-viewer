@@ -11,16 +11,15 @@ import { JsonViewer } from 'streaming-json-viewer';
   <JsonViewer.Viewport style={{ flex: 1 }}>
     <JsonViewer.Content>
       {() => (
-        <JsonViewer.Group className="my-group">
-          {() => (
-            <JsonViewer.Line className="my-line">
-              <JsonViewer.Trigger>
-                <MyChevron />
-              </JsonViewer.Trigger>
-              <JsonViewer.LineContent />
-            </JsonViewer.Line>
-          )}
-        </JsonViewer.Group>
+        <JsonViewer.Property className="my-property">
+          <JsonViewer.Line className="my-line">
+            <JsonViewer.Trigger>
+              <MyChevron />
+            </JsonViewer.Trigger>
+            <JsonViewer.LineContent />
+          </JsonViewer.Line>
+          <JsonViewer.Children />
+        </JsonViewer.Property>
       )}
     </JsonViewer.Content>
   </JsonViewer.Viewport>
@@ -105,26 +104,7 @@ Renders the virtualized scroll surface and sticky ancestor headers. Forwards HTM
 
 ### `<JsonViewer.Content>`
 
-Slot for the row renderer. Required as a child of `<Viewport>`. Its render-prop must return a `<JsonViewer.Group>`, whose own render-prop returns the row content. The library extracts the Group's static props (used to style the chain wrapper — see below) and calls Group's render-prop once per visible row and once per sticky pinned row, inside a `LineContext` provider.
-
-```tsx
-<JsonViewer.Content>
-  {() => (
-    <JsonViewer.Group>
-      {() => (
-        <JsonViewer.Line>
-          <JsonViewer.Trigger>
-            <MyChevron />
-          </JsonViewer.Trigger>
-          <JsonViewer.LineContent />
-        </JsonViewer.Line>
-      )}
-    </JsonViewer.Group>
-  )}
-</JsonViewer.Content>
-```
-
-=>
+Slot for the per-node template. Required as a child of `<Viewport>`. Its render-prop must return a `<JsonViewer.Property>` composing a `<Line>` and a `<Children>`. The library calls it once per rendered row, inside a `LineContext` provider.
 
 ```tsx
 <JsonViewer.Content>
@@ -142,15 +122,19 @@ Slot for the row renderer. Required as a child of `<Viewport>`. Its render-prop 
 </JsonViewer.Content>
 ```
 
-Inside the inner render-prop, call `useLine()` to read the current row's node, depth, kind, and toggle.
+Inside the render-prop, call `useLine()` to read the current row's node, depth, and toggle.
 
-### `<JsonViewer.Group>`
+### `<JsonViewer.Property>`
 
-Wrapper for a sticky-ancestor chain. Forwards HTML props (`className`, `style`, `data-*`, `...rest`) onto each chain-wrapper `<div>` the library renders, alongside library-controlled positioning (`position: absolute`, `top`, `left:0`, `right:0`, `height`) and `data-depth={level}` for the chain level. Its `children` is the per-row render-prop. If rendered directly outside the Body extraction path, it returns `children()` (or `children` as JSX) with no DOM of its own.
+The per-node element — `role="treeitem"`. Forwards HTML props (`className`, `style`, `data-*`, ...) onto its `<div>`, alongside the tree semantics the library controls: `aria-level` / `aria-setsize` / `aria-posinset` / `aria-expanded`, the roving `tabIndex`, the focusable `id`, and `data-depth`. Compose a `<Line>` and a `<Children>` inside it. It is the focusable element and spans the whole subtree, so style focus on its header row (`:focus-visible > .line`) rather than on `Property` itself.
+
+### `<JsonViewer.Children>`
+
+Slot for a node's children. Renders a `role="group"` `<div>` (forwarding HTML props) wrapping the child rows the library produced for the current node. Renders nothing for primitives, empty containers, and collapsed containers.
 
 ### `<JsonViewer.Line>`
 
-Row wrapper. Owns row positioning (the library applies `position`/`top`/`left`/`right`/`height`/`zIndex` inline), indent padding, and click-to-toggle. Exposes row state via data attributes for CSS:
+The visual row — a `<div>` carrying indent padding, fixed height, sticky positioning (the library applies `position`/`top`/`height`/`zIndex` inline), and click-to-toggle. The treeitem ARIA semantics live on the surrounding `<Property>`. Exposes row state via data attributes for CSS:
 
 | Attribute          | Value                                                                |
 | ------------------ | -------------------------------------------------------------------- |
@@ -186,7 +170,7 @@ The library only sets the structural styles needed to preserve the indent gutter
 
 ### `<JsonViewer.LineContent>`
 
-Renders the tokenized content of a row inside `<span data-token="content">`. Emits per-token spans (`data-token="property" | "colon" | "bracket" | "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`). Style each via the corresponding selector.
+Renders the tokenized content of a row inside `<span data-token="content">`. Emits per-token spans (`data-token="property" | "punctuation" | "bracket" | "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`). The viewer is chrome-free — no trailing commas, and brackets appear only for collapsed (`{…}`) and empty (`{}`) containers. Style each token via the corresponding selector.
 
 ## Theming
 

@@ -73,10 +73,10 @@
 .line[data-focused] {
   background: var(--bg-hover);
 }
-.line:focus {
+.property:focus {
   outline: none;
 }
-.line:focus-visible {
+.property:focus-visible > .line {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
