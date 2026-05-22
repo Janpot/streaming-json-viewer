@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { JsonViewer } from 'streaming-json-viewer';
 import { useStreamingNodes, type StreamValue } from 'streaming-json-viewer/streaming';
-import { Chevron } from './chevron';
+import { Chevron } from './icons';
 import styles from './index.module.css';
 
 export default function Demo() {
@@ -52,7 +52,7 @@ export default function Demo() {
                   </JsonViewer.Trigger>
                   <JsonViewer.LineContent />
                 </JsonViewer.Line>
-                <JsonViewer.Children />
+                <JsonViewer.Children className={styles.group} />
               </JsonViewer.Property>
             )}
           </JsonViewer.Content>

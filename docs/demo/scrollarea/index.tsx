@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ScrollArea } from '@base-ui/react/scroll-area';
 import { JsonViewer } from 'streaming-json-viewer';
 import { useStreamingNodes } from 'streaming-json-viewer/streaming';
-import { Chevron } from './chevron';
+import { Chevron } from './icons';
 import { createDataStream } from './data';
 import styles from './index.module.css';
 
@@ -24,7 +24,7 @@ export default function Demo() {
                   </JsonViewer.Trigger>
                   <JsonViewer.LineContent />
                 </JsonViewer.Line>
-                <JsonViewer.Children />
+                <JsonViewer.Children className={styles.group} />
               </JsonViewer.Property>
             )}
           </JsonViewer.Content>

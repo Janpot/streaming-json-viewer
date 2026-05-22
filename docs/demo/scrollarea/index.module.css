@@ -139,3 +139,22 @@
   margin-left: 8px;
   font-style: italic;
 }
+
+/* Collapse/expand animation. `interpolate-size` lets `height` interpolate
+ * to/from `auto`. `overflow: hidden` clips the content while it slides, but
+ * only `data-transitioning` (the full transition span) — never while settled
+ * open, where it would trap the `position: sticky` headers. */
+.group {
+  interpolate-size: allow-keywords;
+  transition:
+    height 160ms ease,
+    opacity 120ms ease;
+}
+.group[data-starting-style],
+.group[data-ending-style] {
+  height: 0;
+  opacity: 0;
+}
+.group[data-transitioning] {
+  overflow: hidden;
+}

@@ -1,12 +1,14 @@
 import {
   createContext,
   useContext,
+  useRef,
   type CSSProperties,
   type FocusEventHandler,
   type HTMLAttributes,
   type ReactNode,
 } from 'react';
 import type { ContainerNode, LineCursor, PrimitiveNode, TreeNode } from './types';
+import { useCollapseTransition } from './useCollapseTransition';
 
 export const ROW_HEIGHT = 22;
 export const INDENT = 16;
@@ -396,14 +398,48 @@ export type ChildrenProps = HTMLAttributes<HTMLDivElement>;
  * child rows the library produced for the current node, followed by the
  * container's trailing close row — nothing for primitives, empty containers,
  * or collapsed containers.
+ *
+ * On collapse the group stays mounted (replaying its last expanded content)
+ * until its own CSS transitions/animations settle, so it can animate open and
+ * closed; with no transition CSS it collapses immediately. It carries
+ * `data-open` / `data-closed`, the transitional `data-starting-style` (one
+ * frame on open) / `data-ending-style` (while closing), and
+ * `data-transitioning` for the full span of either transition; a closed group
+ * is also `inert`.
  */
 export function Children(props: ChildrenProps) {
   const { interior, closeRow } = useContext(RenderTreeContext);
-  if (interior == null) return null;
+  const open = interior != null;
+
+  // Snapshot the last expanded interior/close row so the group can keep
+  // rendering its (now stale) content while it transitions closed. Captured
+  // in render: the refs already hold the open values when the first closing
+  // render (`interior == null`) reads them.
+  const interiorRef = useRef<ReactNode>(null);
+  const closeRowRef = useRef<ReactNode>(null);
+  if (open) {
+    interiorRef.current = interior;
+    closeRowRef.current = closeRow;
+  }
+
+  const { mounted, status, transitioning, setGroupRef } = useCollapseTransition(open);
+  if (!mounted) return null;
+
+  const visiblyOpen = status === 'open' || status === 'starting';
   return (
-    <div role="group" {...props}>
-      {interior}
-      {closeRow}
+    <div
+      role="group"
+      ref={setGroupRef}
+      data-open={visiblyOpen ? '' : undefined}
+      data-closed={visiblyOpen ? undefined : ''}
+      data-starting-style={status === 'starting' ? '' : undefined}
+      data-ending-style={status === 'ending' ? '' : undefined}
+      data-transitioning={transitioning ? '' : undefined}
+      inert={!visiblyOpen}
+      {...props}
+    >
+      {open ? interior : interiorRef.current}
+      {open ? closeRow : closeRowRef.current}
     </div>
   );
 }

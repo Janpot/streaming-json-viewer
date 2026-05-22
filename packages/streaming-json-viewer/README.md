@@ -132,6 +132,32 @@ The per-node element — `role="treeitem"`. Forwards HTML props (`className`, `s
 
 Slot for a node's children. Renders a `role="group"` `<div>` (forwarding HTML props) wrapping the child rows the library produced for the current node, followed by the container's closing-bracket close row. Renders nothing for primitives, empty containers, and collapsed containers.
 
+**Collapse/expand transitions.** On collapse the group stays mounted — replaying its last expanded content — until its own CSS transition/animation finishes, then unmounts. With no transition CSS it collapses immediately. Style off these attributes on the group:
+
+| Attribute             | Value                                                          |
+| --------------------- | -------------------------------------------------------------- |
+| `data-open`           | present while the group is expanded                            |
+| `data-closed`         | present while the group is collapsed/closing                   |
+| `data-starting-style` | present for one frame on open, before the transition runs      |
+| `data-ending-style`   | present while closing, until the transition finishes           |
+| `data-transitioning`  | present for the full span of an open or close transition       |
+
+A closed group is also `inert` (its stale rows leave the a11y tree and stop being focusable). The library detects the end of the transition via the group's CSS animations and unmounts it then. A height-based collapse needs `overflow: hidden` for the duration of the animation but not while settled open (it would trap `position: sticky` headers) — gate it on `data-transitioning`:
+
+```css
+.group {
+  interpolate-size: allow-keywords; /* lets `height` interpolate to/from `auto` */
+  transition: height 160ms ease;
+}
+.group[data-starting-style],
+.group[data-ending-style] {
+  height: 0;
+}
+.group[data-transitioning] {
+  overflow: hidden;
+}
+```
+
 ### `<JsonViewer.Line>`
 
 The visual row — a `<div>` carrying indent padding, fixed height, sticky positioning (the library applies `position`/`top`/`height`/`zIndex` inline), and click-to-toggle. The treeitem ARIA semantics live on the surrounding `<Property>`. Exposes row state via data attributes for CSS:

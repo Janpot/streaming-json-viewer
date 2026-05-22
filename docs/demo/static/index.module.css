@@ -22,7 +22,11 @@
   line-height: var(--json-viewer-line-height);
 }
 .toggle {
-  display: inline-flex;
+  /* `flex`, not `inline-flex`: as a block box its position is unaffected by
+   * the checkbox button's baseline, which shifts ~0.5px when the indicator
+   * mounts/unmounts and would otherwise nudge everything below on toggle. */
+  display: flex;
+  width: fit-content;
   align-items: center;
   gap: 6px;
   margin-bottom: 10px;
@@ -32,9 +36,34 @@
   cursor: pointer;
   user-select: none;
 }
-.toggle input {
-  accent-color: var(--accent);
+.checkbox {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: #1a1206;
   cursor: pointer;
+  transition:
+    background 120ms,
+    border-color 120ms;
+}
+.checkbox[data-checked] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.checkboxIndicator {
+  display: inline-flex;
 }
 
 .viewport::-webkit-scrollbar {
@@ -102,6 +131,25 @@
 }
 .trigger[data-state='open'] {
   transform: rotate(90deg);
+}
+
+/* Collapse/expand animation. `interpolate-size` lets `height` interpolate
+ * to/from `auto`. `overflow: hidden` clips the content while it slides, but
+ * only `data-transitioning` (the full transition span) — never while settled
+ * open, where it would trap the `position: sticky` headers. */
+.group {
+  interpolate-size: allow-keywords;
+  transition:
+    height 160ms ease,
+    opacity 120ms ease;
+}
+.group[data-starting-style],
+.group[data-ending-style] {
+  height: 0;
+  opacity: 0;
+}
+.group[data-transitioning] {
+  overflow: hidden;
 }
 .viewport [data-token='property'] {
   color: var(--token-key);
