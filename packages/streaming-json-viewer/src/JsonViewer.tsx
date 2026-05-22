@@ -585,11 +585,8 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       return out.length > 0 ? <>{out}</> : null;
     }
 
-    // Non-transparent node: a single header row, optionally followed by a
-    // `Children` group of recursively-rendered descendants. A leaf row whose
-    // own line is outside the window is dropped; an expanded container is kept
-    // (its subtree overlaps the window) so its sticky header stays mounted.
-    if (!isExpanded && (lineIdx < startIdx || lineIdx >= endIdx)) return null;
+    // Non-transparent node: its own header row, plus — for an expanded
+    // container — a `Children` group of recursively-rendered descendants.
 
     // `pinned` (ancestor chain currently covering the viewport) drives the
     // `data-sticky` highlight, the deepest-pinned marker, and the
