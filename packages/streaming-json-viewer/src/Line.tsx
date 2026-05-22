@@ -30,15 +30,14 @@ export interface LineContextValue {
   /** Sticky inset for header rows only:
    * `calc(var(--json-viewer-depth) * var(--json-viewer-line-height))`. */
   top?: string;
-  /** Negative bottom margin (CSS length), set on the close row's `Property`
-   * when sticky is on. Paired with the open container `Property`'s
-   * compensating `paddingBottom`, it shrinks the container's content box to
-   * the close row's top so the pinned header hands off one row early without
-   * changing flow height. */
+  /** Negative bottom margin (CSS length), applied to the `<Children>` group
+   * when sticky is on. Paired with the open `Property`'s compensating
+   * `paddingBottom`, it shrinks the container's content box by one row so the
+   * pinned header hands off early without changing flow height. */
   marginBottom?: string;
   /** Bottom padding (CSS length), set on an expanded container's open
    * `Property` when sticky is on and a close row is rendered: restores the
-   * border box that the close row's negative `marginBottom` shortened. */
+   * border box that the group's negative `marginBottom` shortened. */
   paddingBottom?: string;
   zIndex?: number;
   toggle: () => void;
@@ -329,20 +328,17 @@ export type PropertyProps = HTMLAttributes<HTMLDivElement> & { children: ReactNo
  */
 export function Property({ children, style, onFocus, ...rest }: PropertyProps) {
   const ctx = useLine();
-  const { node, parent, kind, depth, lineId, isFocused, syncFocus, marginBottom, paddingBottom } =
-    ctx;
+  const { node, parent, kind, depth, lineId, isFocused, syncFocus, paddingBottom } = ctx;
   const { isContainer, empty, collapsed } = getLineShape(ctx);
 
   if (kind === 'close') {
     // The close row carries no treeitem semantics — it is decorative chrome.
-    // Its `marginBottom` (negative, when sticky) shrinks the enclosing
-    // `Children` group so the container's sticky header hands off here.
     return (
       <div
         role="none"
         data-type={node.type}
         data-depth={depth}
-        style={{ '--json-viewer-depth': depth, ...style, marginBottom } as CSSProperties}
+        style={{ '--json-viewer-depth': depth, ...style } as CSSProperties}
         {...rest}
       >
         {children}
@@ -406,8 +402,15 @@ export type ChildrenProps = HTMLAttributes<HTMLDivElement>;
  * frame on open) / `data-ending-style` (while closing), and
  * `data-transitioning` for the full span of either transition; a closed group
  * is also `inert`.
+ *
+ * In a sticky viewer the library applies an inline negative `margin-bottom`
+ * (one row) — the close-row offset that hands the pinned header off early. A
+ * height-based collapse animation must transition that margin in step with
+ * `height` (and zero it while collapsed), or the footprint snaps one row when
+ * the transition ends.
  */
 export function Children(props: ChildrenProps) {
+  const { marginBottom } = useLine();
   const { interior, closeRow } = useContext(RenderTreeContext);
   const open = interior != null;
 
@@ -426,6 +429,7 @@ export function Children(props: ChildrenProps) {
   if (!mounted) return null;
 
   const visiblyOpen = status === 'open' || status === 'starting';
+  const { style, ...rest } = props;
   return (
     <div
       role="group"
@@ -436,7 +440,8 @@ export function Children(props: ChildrenProps) {
       data-ending-style={status === 'ending' ? '' : undefined}
       data-transitioning={transitioning ? '' : undefined}
       inert={!visiblyOpen}
-      {...props}
+      style={{ marginBottom, ...style }}
+      {...rest}
     >
       {open ? interior : interiorRef.current}
       {open ? closeRow : closeRowRef.current}

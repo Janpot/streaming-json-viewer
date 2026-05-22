@@ -142,21 +142,29 @@ Slot for a node's children. Renders a `role="group"` `<div>` (forwarding HTML pr
 | `data-ending-style`   | present while closing, until the transition finishes           |
 | `data-transitioning`  | present for the full span of an open or close transition       |
 
-A closed group is also `inert` (its stale rows leave the a11y tree and stop being focusable). The library detects the end of the transition via the group's CSS animations and unmounts it then. A height-based collapse needs `overflow: hidden` for the duration of the animation but not while settled open (it would trap `position: sticky` headers) — gate it on `data-transitioning`:
+A closed group is also `inert` (its stale rows leave the a11y tree and stop being focusable). The library detects the end of the transition via the group's CSS animations and unmounts it then. A height-based collapse needs to clip the content while it slides — gate that on `data-transitioning` so it only applies mid-animation:
 
 ```css
 .group {
   interpolate-size: allow-keywords; /* lets `height` interpolate to/from `auto` */
-  transition: height 160ms ease;
+  transition:
+    height 160ms ease,
+    margin-bottom 160ms ease;
 }
 .group[data-starting-style],
 .group[data-ending-style] {
   height: 0;
+  margin-bottom: 0 !important;
 }
 .group[data-transitioning] {
-  overflow: hidden;
+  overflow: clip;
 }
 ```
+
+Two things to note for a **sticky** viewer:
+
+- The library applies an inline negative `margin-bottom` (one row) to each group — the close-row offset that hands the pinned header off early. When you animate `height` you must transition that `margin-bottom` in step with it and override it to `0` while collapsed (the `!important` beats the library's inline value); otherwise the group's flow footprint snaps one row when the transition ends.
+- Use `overflow: clip`, **not** `overflow: hidden`: `hidden` makes the group a block formatting context, which contains that negative margin and shifts the group's measured height by one row — another end-of-transition jump. `clip` clips without establishing a formatting context.
 
 ### `<JsonViewer.Line>`
 

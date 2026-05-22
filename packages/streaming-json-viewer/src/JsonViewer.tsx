@@ -609,9 +609,6 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
           isSticky: false,
           isStickyLast: false,
           position: 'static',
-          // Negative margin — paired with the open `Property`'s
-          // `paddingBottom` — hands the pinned header off one row early.
-          marginBottom: sticky ? 'calc(-1 * var(--json-viewer-line-height))' : undefined,
           toggle: () => toggleCollapse(id),
           isFocused: false,
           hasFocus: false,
@@ -641,8 +638,13 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       top: stickyRow
         ? 'calc(var(--json-viewer-depth) * var(--json-viewer-line-height))'
         : undefined,
-      // Compensates the close row's negative margin so flow height is
-      // unchanged. Only when a close row is actually rendered in flow here.
+      // Negative bottom margin on the `Children` group — shrinks the
+      // container's flow footprint by one row so the pinned header hands off
+      // early; the `paddingBottom` below compensates. Only when a close row is
+      // actually rendered in flow here.
+      marginBottom:
+        sticky && closeRow != null ? 'calc(-1 * var(--json-viewer-line-height))' : undefined,
+      // Compensates the group's negative margin so flow height is unchanged.
       paddingBottom:
         sticky && closeRow != null ? 'var(--json-viewer-line-height)' : undefined,
       zIndex: stickyRow ? 100 - depth : undefined,

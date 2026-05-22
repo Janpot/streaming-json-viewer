@@ -179,10 +179,10 @@ describe('sticky headers', () => {
       .toMatchScreenshot('stacked-sticky-chain');
   });
 
-  // The pinned header hands off as its subtree scrolls past. `head`'s close
-  // `]` row carries a negative bottom margin (with the open `Property`'s
-  // compensating padding), so the container's content box ends at the close
-  // row's top; CSS sticky pushes the pinned header up by exactly
+  // The pinned header hands off as its subtree scrolls past. `head`'s
+  // `Children` group carries a negative bottom margin (with the open
+  // `Property`'s compensating padding), so the container's content box ends at
+  // the close row's top; CSS sticky pushes the pinned header up by exactly
   // (ROW_HEIGHT − Δ) when the close row is Δ below the slot — the header is
   // fully handed off exactly when the close row reaches the slot (Δ=0).
   // `delta` here = closeRowTop − slot.
