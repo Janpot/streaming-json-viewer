@@ -94,3 +94,48 @@ describe('virtualized prop', () => {
     expect(after).toBeLessThan(before);
   });
 });
+
+describe('scroll sync', () => {
+  // The render window is positioned from `docScrollTop`. The library keeps the
+  // DOM `scrollTop` in step via a layout effect, and suppresses the resulting
+  // `scroll` echo so it does not round-trip back into `docScrollTop`.
+  //
+  // Repro of the custom-scrollbar blank: a programmatic `scrollTop` write and a
+  // user scroll that land in the same frame coalesce into ONE `scroll` event.
+  // If echo suppression cannot tell that coalesced event from a pure echo, it
+  // discards the user's scroll — `docScrollTop` freezes while the DOM keeps
+  // scrolling, so the rendered window detaches from the viewport and blanks.
+  test('a user scroll coalesced with a programmatic scroll is not lost', async () => {
+    const screen = await render(<Viewer value={makeBigArray(200)} virtualized />);
+    await settle();
+    const viewport = screen.getByTestId('viewport').element() as HTMLDivElement;
+    // mainContent = <spacer><windowDiv style="top: …"> — the window div's `top`
+    // is where the rendered rows sit in the spacer; it must track `scrollTop`.
+    const windowTop = () =>
+      parseFloat(
+        (viewport.firstElementChild!.firstElementChild as HTMLDivElement).style.top,
+      );
+
+    // Programmatic scroll: `End` jumps focus to the last row and scrolls the
+    // viewport to the bottom. React commits this discrete event in a microtask,
+    // so draining microtasks (which never advance to the `scroll`-event task)
+    // lands us right after the sync layout effect has written `scrollTop` and
+    // armed echo suppression — but before the browser's echo `scroll` event.
+    viewport.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    for (let i = 0; i < 50 && viewport.scrollTop < 3000; i++) {
+      await Promise.resolve();
+    }
+    expect(viewport.scrollTop).toBeGreaterThan(3000); // jumped to the bottom
+
+    // Still before any `scroll` event: the user drags back to the top. The
+    // browser now coalesces the programmatic write and this one into a single
+    // `scroll` event.
+    viewport.scrollTop = 0;
+    await settle();
+
+    // The rendered window must follow the DOM scroll position back to the top,
+    // not stay frozen at the programmatic bottom target.
+    expect(viewport.scrollTop).toBe(0);
+    expect(windowTop()).toBeLessThan(100);
+  });
+});

@@ -218,7 +218,12 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // only the scrollbar thumb re-rounds.
   const [docScrollTop, setDocScrollTop] = useState(0);
   const [containerHeight, setContainerHeight] = useState(560);
-  const programmaticScrollRef = useRef(false);
+  // The DOM `scrollTop` value of our last programmatic write that has not yet
+  // been observed back as a `scroll` event. `onScroll` compares against it to
+  // tell its own echo apart from a real user scroll — a boolean flag could not,
+  // because the browser coalesces a programmatic write and a user scroll in the
+  // same frame into a single event (which then carries the user's value).
+  const expectedScrollTopRef = useRef<number | null>(null);
 
   const setRefs = useCallback(
     (el: HTMLDivElement | null) => {
@@ -261,23 +266,31 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     !virtualized || docRange === 0 || fullHeight <= SAFE_MAX_SPACER_HEIGHT
       ? 1
       : docRange / scrollRange;
-  // DOM scrollTop is derived from docScrollTop (the state). Rounding to
-  // integer matches what the browser will store anyway; the rounding wobble
-  // passes through `translateY` and cancels at the row/wrapper composition
-  // (inner positions are not rounded again).
-  const scrollTop =
-    factor === 1 ? Math.round(docScrollTop) : Math.round(docScrollTop / factor);
+  // DOM scrollTop is derived from docScrollTop (the state).
+  //  - factor 1: used exactly as-is. A real DOM `scrollTop` is fractional on
+  //    fractional-DPI / zoomed displays; an exact derivation means that after
+  //    a user drag `scrollTop` already equals the DOM value the drag produced,
+  //    so the sync effect below is a no-op — no echo write, hence nothing for
+  //    a coalesced user scroll to collide with.
+  //  - factor > 1: rounded to an integer. The browser stores an integer
+  //    scrollTop exactly, so `el.scrollTop === scrollTop` holds and the
+  //    rendered window stays bit-stable as `factor` drifts while streaming
+  //    grows `totalLines` (see jitter.browser.test.tsx). The rounding wobble
+  //    passes through `translateY` and cancels in the row/wrapper composition.
+  const scrollTop = factor === 1 ? docScrollTop : Math.round(docScrollTop / factor);
 
   // Keep the DOM scrollbar in sync with the derived `scrollTop`. Fires when
-  // `docScrollTop` changes (user-driven via handlers below) and also when
-  // `factor` shifts under streaming (re-rounding may move the thumb by 1px).
-  // `programmaticScrollRef` suppresses the resulting `onScroll` echo so we
-  // don't round-trip the value back through event conversion.
+  // `docScrollTop` changes for a non-scroll reason (keyboard nav, sticky
+  // toggle) and when `factor` shifts under streaming. The position we write is
+  // recorded in `expectedScrollTopRef` so `onScroll` can drop the resulting
+  // echo without round-tripping the value back through event conversion.
   useLayoutEffect(() => {
     const el = viewportRef.current;
     if (!el || el.scrollTop === scrollTop) return;
-    programmaticScrollRef.current = true;
     el.scrollTop = scrollTop;
+    // Read back: the browser may clamp/quantise the written value, and the
+    // echo `scroll` event will carry that stored value, not what we assigned.
+    expectedScrollTopRef.current = el.scrollTop;
   }, [scrollTop]);
 
   // Click-to-collapse on a sticky header should keep the row pinned at the
@@ -420,13 +433,16 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   };
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    if (programmaticScrollRef.current) {
-      programmaticScrollRef.current = false;
+    const next = e.currentTarget.scrollTop;
+    // A `scroll` event whose position matches our last programmatic write is
+    // that write's echo — drop it. Anything else is the user (bar drag, wheel,
+    // track click), including a user scroll that coalesced with and superseded
+    // our write: that event carries the user's value, so it is handled here
+    // rather than mistaken for the echo and lost.
+    if (next === expectedScrollTopRef.current) {
+      expectedScrollTopRef.current = null;
     } else {
-      // User-initiated bar drag. Convert the DOM scrollTop back to doc-space.
-      // Sub-pixel precision is dropped (the bar is coarse navigation); the
-      // wheel handler below maintains precision for fine scrolling.
-      const next = e.currentTarget.scrollTop;
+      expectedScrollTopRef.current = null;
       setDocScrollTop(factor === 1 ? next : next * factor);
     }
     userOnScroll?.(e);
