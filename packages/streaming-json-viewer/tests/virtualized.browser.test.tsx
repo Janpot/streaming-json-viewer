@@ -4,7 +4,12 @@ import { userEvent } from 'vitest/browser';
 import { JsonViewer } from 'streaming-json-viewer';
 import { settle } from './helpers/raf';
 
-function Viewer({ value, virtualized }: { value: unknown; virtualized?: boolean }) {
+interface ViewerProps {
+  value: unknown;
+  virtualized?: boolean;
+}
+
+function Viewer({ value, virtualized }: ViewerProps) {
   return (
     <JsonViewer.Root value={value} virtualized={virtualized}>
       <JsonViewer.Viewport

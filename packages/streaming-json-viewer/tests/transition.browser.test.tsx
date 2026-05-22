@@ -5,7 +5,12 @@ import { JsonViewer } from 'streaming-json-viewer';
 import { settle } from './helpers/raf';
 
 /** A minimal non-virtualized viewer with a styleable `role="group"`. */
-function Viewer({ value, sticky = false }: { value: unknown; sticky?: boolean }) {
+interface ViewerProps {
+  value: unknown;
+  sticky?: boolean;
+}
+
+function Viewer({ value, sticky = false }: ViewerProps) {
   return (
     <JsonViewer.Root value={value} virtualized={false} sticky={sticky}>
       <JsonViewer.Viewport

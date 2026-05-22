@@ -91,7 +91,9 @@ function getLineShape({ node, kind }: LineContextValue): LineShape {
   return { isContainer, empty, collapsed, isToggleable };
 }
 
-export type TriggerProps = HTMLAttributes<HTMLSpanElement> & { children: ReactNode };
+export interface TriggerProps extends HTMLAttributes<HTMLSpanElement> {
+  children: ReactNode;
+}
 
 /**
  * Toggle indicator for a row. Carries `data-state="open" | "closed" | "none"`
@@ -163,21 +165,43 @@ function needsTrailingComma(ctx: LineContextValue): boolean {
   return c.collapsed || c.childIds.length === 0;
 }
 
-const Comma = () => (
-  <span data-token="punctuation" aria-hidden="true">
-    ,
-  </span>
-);
+function Comma() {
+  return (
+    <span data-token="punctuation" aria-hidden="true">
+      ,
+    </span>
+  );
+}
+
+interface BracketProps {
+  children: ReactNode;
+}
+
+/** A decorative bracket glyph (`{` `}` `[` `]`) — `aria-hidden`, so it stays
+ * out of the row's accessible name. */
+function Bracket({ children }: BracketProps) {
+  return (
+    <span data-token="bracket" aria-hidden="true">
+      {children}
+    </span>
+  );
+}
+
+interface QuotedProps {
+  children: ReactNode;
+}
 
 /** A value framed by decorative `"` glyphs. The quotes are `aria-hidden`, so
  * the accessible name carries the bare value, not the JSON punctuation. */
-const Quoted = ({ children }: { children: ReactNode }) => (
-  <>
-    <span aria-hidden="true">&quot;</span>
-    {children}
-    <span aria-hidden="true">&quot;</span>
-  </>
-);
+function Quoted({ children }: QuotedProps) {
+  return (
+    <>
+      <span aria-hidden="true">&quot;</span>
+      {children}
+      <span aria-hidden="true">&quot;</span>
+    </>
+  );
+}
 
 export type LineContentProps = Omit<HTMLAttributes<HTMLSpanElement>, 'children'>;
 
@@ -221,9 +245,7 @@ export function LineContent(props: LineContentProps) {
     const close = node.type === 'object' ? '}' : ']';
     content = (
       <>
-        <span data-token="bracket" aria-hidden="true">
-          {close}
-        </span>
+        <Bracket>{close}</Bracket>
         {trailingComma && <Comma />}
       </>
     );
@@ -232,36 +254,25 @@ export function LineContent(props: LineContentProps) {
     const open = node.type === 'object' ? '{' : '[';
     const close = node.type === 'object' ? '}' : ']';
     const count = c.childIds.length;
-    const label = countLabel(c, count);
-    const countText = `${count} ${label}`;
+    const countText = `${count} ${countLabel(c, count)}`;
+    // Only empty / collapsed containers close on the header row; an expanded
+    // container's closing bracket is rendered by its separate close row.
     content = (
       <>
         {keyPrefix}
-        <span data-token="bracket" aria-hidden="true">
-          {open}
-        </span>
-        {empty ? (
-          <>
-            <span data-token="bracket" aria-hidden="true">
-              {close}
-            </span>
-            {trailingComma && <Comma />}
-            <span data-token="count">{countText}</span>
-          </>
-        ) : collapsed ? (
-          <>
-            <span data-token="ellipsis" aria-hidden="true">
-              …
-            </span>
-            <span data-token="bracket" aria-hidden="true">
-              {close}
-            </span>
-            {trailingComma && <Comma />}
-            <span data-token="count">{countText}</span>
-          </>
-        ) : (
-          <span data-token="count">{countText}</span>
+        <Bracket>{open}</Bracket>
+        {collapsed && (
+          <span data-token="ellipsis" aria-hidden="true">
+            …
+          </span>
         )}
+        {(empty || collapsed) && (
+          <>
+            <Bracket>{close}</Bracket>
+            {trailingComma && <Comma />}
+          </>
+        )}
+        <span data-token="count">{countText}</span>
       </>
     );
   } else {
@@ -287,7 +298,9 @@ export function LineContent(props: LineContentProps) {
   );
 }
 
-export type LineProps = HTMLAttributes<HTMLDivElement> & { children: ReactNode };
+export interface LineProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
 
 /**
  * The visual row. A plain `<div>` carrying the indent padding, fixed height,
@@ -343,7 +356,9 @@ export function Line({ className, style, onClick, children, ...rest }: LineProps
   );
 }
 
-export type PropertyProps = HTMLAttributes<HTMLDivElement> & { children: ReactNode };
+export interface PropertyProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
 
 /**
  * The per-node template, returned by `<JsonViewer.Content>`'s render-prop.

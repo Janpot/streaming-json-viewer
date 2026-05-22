@@ -36,6 +36,10 @@ import type { ContainerNode, LineCursor } from './types';
 
 const OVERSCAN = 12;
 
+// A close row has no children of its own; a stable empty value avoids
+// reallocating one per close row on every render.
+const EMPTY_RENDER_TREE = { interior: null, closeRow: null };
+
 export interface RootProps {
   /** A pre-built `ParsedJson` (from `ParsedJson.from` or the
    * `useStreamingNodes` hook's `tree`), or any raw JS value — raw values
@@ -173,10 +177,10 @@ function findContentRenderer(children: ReactNode): (() => ReactNode) | null {
   return found;
 }
 
-export type ViewportProps = HTMLAttributes<HTMLDivElement> & {
+export interface ViewportProps extends HTMLAttributes<HTMLDivElement> {
   children?: ReactNode;
   render?: useRender.RenderProp;
-};
+}
 
 const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   {
@@ -632,7 +636,7 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
         };
         closeRow = (
           <LineContext.Provider key={`c-${id}`} value={closeCtx}>
-            <RenderTreeProvider value={{ interior: null, closeRow: null }}>
+            <RenderTreeProvider value={EMPTY_RENDER_TREE}>
               {renderRow()}
             </RenderTreeProvider>
           </LineContext.Provider>
