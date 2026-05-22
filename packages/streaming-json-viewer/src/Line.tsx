@@ -123,7 +123,10 @@ export function Trigger({ children, style, ...rest }: TriggerProps) {
 /** The token name and display text for a primitive. For strings `text` is the
  * unquoted (truncated) value — `LineContent` adds the decorative quote glyphs
  * as `aria-hidden` spans so they stay out of the accessible name. */
-function formatPrimitive(node: PrimitiveNode): { token: string; text: string } {
+function formatPrimitive(node: PrimitiveNode): {
+  token: 'string' | 'number' | 'boolean' | 'null';
+  text: string;
+} {
   if (node.type === 'string') {
     const s = node.value as string;
     const truncated = s.length > 200 ? s.slice(0, 200) + '…' : s;
@@ -166,6 +169,16 @@ const Comma = () => (
   </span>
 );
 
+/** A value framed by decorative `"` glyphs. The quotes are `aria-hidden`, so
+ * the accessible name carries the bare value, not the JSON punctuation. */
+const Quoted = ({ children }: { children: ReactNode }) => (
+  <>
+    <span aria-hidden="true">&quot;</span>
+    {children}
+    <span aria-hidden="true">&quot;</span>
+  </>
+);
+
 export type LineContentProps = Omit<HTMLAttributes<HTMLSpanElement>, 'children'>;
 
 /**
@@ -192,15 +205,12 @@ export function LineContent(props: LineContentProps) {
 
   const trailingComma = needsTrailingComma(ctx);
 
-  // The quote glyphs are decorative JSON syntax — `aria-hidden` keeps them out
-  // of the accessible name. The colon is NOT hidden: it carries the key→value
-  // relationship, so the name reads `key: value`.
+  // Unlike the other punctuation, the `:` is not `aria-hidden` — it carries the
+  // key→value relationship into the accessible name (`key: value`).
   const keyPrefix = showKey && (
     <>
       <span data-token="property">
-        <span aria-hidden="true">&quot;</span>
-        {node.key}
-        <span aria-hidden="true">&quot;</span>
+        <Quoted>{node.key}</Quoted>
       </span>
       <span data-token="punctuation">:</span>{' '}
     </>
@@ -261,9 +271,7 @@ export function LineContent(props: LineContentProps) {
         {keyPrefix}
         {token === 'string' ? (
           <span data-token="string">
-            <span aria-hidden="true">&quot;</span>
-            {text}
-            <span aria-hidden="true">&quot;</span>
+            <Quoted>{text}</Quoted>
           </span>
         ) : (
           <span data-token={token}>{text}</span>

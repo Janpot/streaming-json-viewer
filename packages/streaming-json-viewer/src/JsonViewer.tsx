@@ -434,11 +434,9 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const next = e.currentTarget.scrollTop;
-    // A `scroll` event whose position matches our last programmatic write is
-    // that write's echo — drop it. Anything else is the user (bar drag, wheel,
-    // track click), including a user scroll that coalesced with and superseded
-    // our write: that event carries the user's value, so it is handled here
-    // rather than mistaken for the echo and lost.
+    // A position matching our last programmatic write is that write's echo;
+    // anything else is a real user scroll (see `expectedScrollTopRef`). Either
+    // way the expectation is now spent, so clear it.
     if (next === expectedScrollTopRef.current) {
       expectedScrollTopRef.current = null;
     } else {
