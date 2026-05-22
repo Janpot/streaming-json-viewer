@@ -140,10 +140,6 @@
  * one row when the transition ends. */
 .group {
   interpolate-size: allow-keywords;
-  transition:
-    height 160ms ease,
-    margin-bottom 160ms ease,
-    opacity 120ms ease;
 }
 .group[data-starting-style],
 .group[data-ending-style] {
@@ -155,6 +151,13 @@
   opacity: 0;
 }
 .group[data-transitioning] {
+  /* The library re-applies the inline negative `margin-bottom` whenever the
+     `sticky` prop toggles; scoping the transition to this attribute keeps that
+     toggle instant and only animates an actual collapse/expand. */
+  transition:
+    height 160ms ease,
+    margin-bottom 160ms ease,
+    opacity 120ms ease;
   overflow: clip;
 }
 .viewport [data-token='property'] {
