@@ -187,7 +187,8 @@ export function LineContent(props: LineContentProps) {
   const ctx = useLine();
   const { node, parent, kind } = ctx;
   const { isContainer, empty, collapsed } = getLineShape(ctx);
-  const showKey = kind !== 'close' && parent != null && parent.type === 'object' && node.key !== null;
+  const showKey =
+    kind !== 'close' && parent != null && parent.type === 'object' && node.key !== null;
 
   const trailingComma = needsTrailingComma(ctx);
 
@@ -201,7 +202,7 @@ export function LineContent(props: LineContentProps) {
         {node.key}
         <span aria-hidden="true">&quot;</span>
       </span>
-      <span data-token="punctuation">:{' '}</span>
+      <span data-token="punctuation">:</span>{' '}
     </>
   );
 
@@ -222,6 +223,7 @@ export function LineContent(props: LineContentProps) {
     const close = node.type === 'object' ? '}' : ']';
     const count = c.childIds.length;
     const label = countLabel(c, count);
+    const countText = `${count} ${label}`;
     content = (
       <>
         {keyPrefix}
@@ -234,9 +236,7 @@ export function LineContent(props: LineContentProps) {
               {close}
             </span>
             {trailingComma && <Comma />}
-            <span data-token="count">
-              {count} {label}
-            </span>
+            <span data-token="count">{countText}</span>
           </>
         ) : collapsed ? (
           <>
@@ -247,14 +247,10 @@ export function LineContent(props: LineContentProps) {
               {close}
             </span>
             {trailingComma && <Comma />}
-            <span data-token="count">
-              {count} {label}
-            </span>
+            <span data-token="count">{countText}</span>
           </>
         ) : (
-          <span data-token="count">
-            {count} {label}
-          </span>
+          <span data-token="count">{countText}</span>
         )}
       </>
     );

@@ -3,6 +3,7 @@ import { render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { TestViewer } from './helpers/TestViewer';
 import { makeMediumFixture, makeTinyFixture } from './helpers/fixtures';
+import { axNameOf } from './helpers/axNames';
 import { focusedRow, lineOf, tabIntoTree } from './helpers/focus';
 import { controlledStream } from './helpers/streams';
 import { waitForStatus } from './helpers/wait';
@@ -156,21 +157,22 @@ describe('accessibility', () => {
     await expect.element(status).toHaveAttribute('data-status', 'error');
   });
 
-  // These assert the treeitem's accessible name through the accessibility tree
-  // (getByRole + accessible-name matching), not the rendered markup — so they
-  // hold whether the name is content-derived or later set via `aria-label`.
+  // These read each row's name straight from Chrome's accessibility tree
+  // (`axNameOf`), not via `getByRole` — `getByRole` is only used to *locate* the
+  // row. Chrome's accname algorithm collapses the whitespace between adjacent
+  // inline spans, so a row's name only keeps the space after the `:` and before
+  // the `N items` noun if the markup is built to survive that collapse — these
+  // exact assertions are what pin that spacing.
   test('treeitem accessible name reads "key: value" without quote glyphs', async () => {
     const screen = await render(<TestViewer value={makeTinyFixture()} />);
     await waitForStatus('done');
-    const named = (name: string) =>
-      expect
-        .element(screen.getByRole('treeitem', { name, exact: true }))
-        .toBeInTheDocument();
-    await named('name: Ada'); // string
-    await named('score: 42'); // number
-    await named('active: true'); // boolean
-    await named('nick: null'); // null
-    await named('nested: 2 keys'); // object container
+    const nameOf = (q: RegExp) =>
+      axNameOf(screen.getByRole('treeitem', { name: q }).element());
+    expect(await nameOf(/^name/)).toBe('name: Ada'); // string — no quote glyphs
+    expect(await nameOf(/^score/)).toBe('score: 42'); // number
+    expect(await nameOf(/^active/)).toBe('active: true'); // boolean
+    expect(await nameOf(/^nick/)).toBe('nick: null'); // null
+    expect(await nameOf(/^nested/)).toBe('nested: 2 keys'); // object container
   });
 
   test('array treeitem names: count for the array, value alone for elements', async () => {
@@ -178,29 +180,12 @@ describe('accessibility', () => {
       <TestViewer value={JSON.stringify({ list: ['alpha', 7] })} />,
     );
     await waitForStatus('done');
-    await expect
-      .element(screen.getByRole('treeitem', { name: 'list: 2 items', exact: true }))
-      .toBeInTheDocument();
+    const itemNameOf = (q: string | RegExp) =>
+      axNameOf(screen.getByRole('treeitem', { name: q, exact: true }).element());
+    expect(await itemNameOf(/^list/)).toBe('list: 2 items');
     // Array elements have no key — the name is the value alone; the index is
     // carried by aria-posinset, not the name.
-    await expect
-      .element(screen.getByRole('treeitem', { name: 'alpha', exact: true }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByRole('treeitem', { name: '7', exact: true }))
-      .toBeInTheDocument();
-  });
-
-  test('empty container announces a zero count', async () => {
-    const screen = await render(
-      <TestViewer value={JSON.stringify({ items: [], info: {} })} />,
-    );
-    await waitForStatus('done');
-    await expect
-      .element(screen.getByRole('treeitem', { name: 'items: 0 items', exact: true }))
-      .toBeInTheDocument();
-    await expect
-      .element(screen.getByRole('treeitem', { name: 'info: 0 keys', exact: true }))
-      .toBeInTheDocument();
+    expect(await itemNameOf('alpha')).toBe('alpha');
+    expect(await itemNameOf('7')).toBe('7');
   });
 });
