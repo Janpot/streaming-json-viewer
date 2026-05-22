@@ -41,11 +41,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** test-styles.css disables all transitions globally; re-enable one on the
  * group (class selector + `!important` outranks the `* { transition: none }`
  * reset) so the close path actually waits on a CSS transition. */
-function injectGroupTransition() {
+function injectGroupTransition(durationMs = 120) {
   const style = document.createElement('style');
   style.dataset.testStyle = '';
   style.textContent = `
-    .tjv-group { transition: opacity 120ms linear !important; }
+    .tjv-group { transition: opacity ${durationMs}ms linear !important; }
     .tjv-group[data-ending-style] { opacity: 0; }
   `;
   document.head.appendChild(style);
@@ -110,21 +110,26 @@ describe('collapse/expand transitions', () => {
   });
 
   test('re-expanding mid-close keeps the group mounted', async () => {
-    injectGroupTransition();
+    // A long (400ms) transition so the interrupt click reliably lands while
+    // the close is still running — the group stays mounted, so its row is not
+    // textually identical to the whole (collapsed) tree and `userEvent.click`
+    // can still resolve it.
+    injectGroupTransition(400);
     await render(<Viewer value={{ a: 1, b: 2 }} />);
     await userEvent.click(rootLine());
     await settle(2);
     expect(rootGroup()).toHaveAttribute('data-ending-style');
-    // Interrupt the close before the 120ms transition completes.
+    // Interrupt the close before the 400ms transition completes.
     await userEvent.click(rootLine());
     await settle(3);
     const g = rootGroup();
     expect(g).not.toBeNull();
     expect(g).toHaveAttribute('data-open');
     expect(g).not.toHaveAttribute('data-ending-style');
-    // The pending close must not unmount it after the fact, and the open
+    // Wait past where the (cancelled) close transition would have ended: the
+    // pending close must not unmount it after the fact, and the open
     // transition settles back to a plain expanded group.
-    await sleep(220);
+    await sleep(450);
     await settle(2);
     const settled = rootGroup();
     expect(settled).toHaveAttribute('data-open');

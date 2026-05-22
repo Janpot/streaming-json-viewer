@@ -120,11 +120,14 @@ export function Trigger({ children, style, ...rest }: TriggerProps) {
   );
 }
 
+/** The token name and display text for a primitive. For strings `text` is the
+ * unquoted (truncated) value — `LineContent` adds the decorative quote glyphs
+ * as `aria-hidden` spans so they stay out of the accessible name. */
 function formatPrimitive(node: PrimitiveNode): { token: string; text: string } {
   if (node.type === 'string') {
     const s = node.value as string;
     const truncated = s.length > 200 ? s.slice(0, 200) + '…' : s;
-    return { token: 'string', text: `"${truncated}"` };
+    return { token: 'string', text: truncated };
   }
   if (node.type === 'number') return { token: 'number', text: String(node.value) };
   if (node.type === 'boolean') return { token: 'boolean', text: String(node.value) };
@@ -172,8 +175,13 @@ export type LineContentProps = Omit<HTMLAttributes<HTMLSpanElement>, 'children'>
  *
  * An expanded container's header row renders its opening bracket and child
  * count; its closing bracket is a separate close row. Collapsed containers
- * render `{…}` / `[…]`, empty ones `{}` / `[]`. Trailing commas separate
- * siblings (on the close row for an expanded container).
+ * render `{…}` / `[…]`, empty ones `{}` / `[]` followed by a `0 keys` /
+ * `0 items` count. Trailing commas separate siblings (on the close row for an
+ * expanded container).
+ *
+ * The decorative JSON syntax — quote glyphs, brackets, `…`, commas — is
+ * `aria-hidden`, but the `:` separator and the count are not, so a row's
+ * accessible name reads `key: value` / `key: N items`.
  */
 export function LineContent(props: LineContentProps) {
   const ctx = useLine();
@@ -183,12 +191,17 @@ export function LineContent(props: LineContentProps) {
 
   const trailingComma = needsTrailingComma(ctx);
 
+  // The quote glyphs are decorative JSON syntax — `aria-hidden` keeps them out
+  // of the accessible name. The colon is NOT hidden: it carries the key→value
+  // relationship, so the name reads `key: value`.
   const keyPrefix = showKey && (
     <>
-      <span data-token="property">&quot;{node.key}&quot;</span>
-      <span data-token="punctuation" aria-hidden="true">
-        :{' '}
+      <span data-token="property">
+        <span aria-hidden="true">&quot;</span>
+        {node.key}
+        <span aria-hidden="true">&quot;</span>
       </span>
+      <span data-token="punctuation">:{' '}</span>
     </>
   );
 
@@ -221,6 +234,9 @@ export function LineContent(props: LineContentProps) {
               {close}
             </span>
             {trailingComma && <Comma />}
+            <span data-token="count">
+              {count} {label}
+            </span>
           </>
         ) : collapsed ? (
           <>
@@ -247,7 +263,15 @@ export function LineContent(props: LineContentProps) {
     content = (
       <>
         {keyPrefix}
-        <span data-token={token}>{text}</span>
+        {token === 'string' ? (
+          <span data-token="string">
+            <span aria-hidden="true">&quot;</span>
+            {text}
+            <span aria-hidden="true">&quot;</span>
+          </span>
+        ) : (
+          <span data-token={token}>{text}</span>
+        )}
         {trailingComma && <Comma />}
       </>
     );

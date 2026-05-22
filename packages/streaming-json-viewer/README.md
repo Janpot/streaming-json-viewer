@@ -204,7 +204,9 @@ The library only sets the structural styles needed to preserve the indent gutter
 
 ### `<JsonViewer.LineContent>`
 
-Renders the tokenized content of a row inside `<span data-token="content">`. Emits per-token spans (`data-token="property" | "punctuation" | "bracket" | "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`). An expanded container's header row shows its opening bracket and child count; the closing bracket is a separate close row inside `<Children>`. Collapsed containers render `{…}` / `[…]`, empty ones `{}` / `[]`; trailing commas separate siblings. Style each token via the corresponding selector.
+Renders the tokenized content of a row inside `<span data-token="content">`. Emits per-token spans (`data-token="property" | "punctuation" | "bracket" | "string" | "number" | "boolean" | "null" | "ellipsis" | "count"`). An expanded container's header row shows its opening bracket and child count; the closing bracket is a separate close row inside `<Children>`. Collapsed containers render `{…}` / `[…]`, empty ones `{}` / `[]` followed by a `0 keys` / `0 items` count; trailing commas separate siblings. Style each token via the corresponding selector.
+
+The decorative JSON syntax — quote glyphs, brackets, `…`, commas — is `aria-hidden`, while the `:` separator and the count are not, so each row's accessible name reads as `key: value` / `key: N items` rather than carrying quote or bracket characters.
 
 ## Theming
 

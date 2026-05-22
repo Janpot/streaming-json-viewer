@@ -2,8 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { TestViewer } from './helpers/TestViewer';
-import { accessibleText } from './helpers/aria';
-import { makeMediumFixture } from './helpers/fixtures';
+import { makeMediumFixture, makeTinyFixture } from './helpers/fixtures';
 import { focusedRow, lineOf, tabIntoTree } from './helpers/focus';
 import { controlledStream } from './helpers/streams';
 import { waitForStatus } from './helpers/wait';
@@ -157,28 +156,51 @@ describe('accessibility', () => {
     await expect.element(status).toHaveAttribute('data-status', 'error');
   });
 
-  test('accessible names exclude brackets, colons, and ellipsis', async () => {
-    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+  // These assert the treeitem's accessible name through the accessibility tree
+  // (getByRole + accessible-name matching), not the rendered markup — so they
+  // hold whether the name is content-derived or later set via `aria-label`.
+  test('treeitem accessible name reads "key: value" without quote glyphs', async () => {
+    const screen = await render(<TestViewer value={makeTinyFixture()} />);
     await waitForStatus('done');
-    const treeitems = screen.getByRole('treeitem').elements();
-    expect(treeitems.length).toBeGreaterThan(0);
-    for (const el of treeitems) {
-      const name = accessibleText(el);
-      expect(name, `treeitem accessible name: ${JSON.stringify(name)}`).not.toMatch(/[{}[\]…]/);
-      // colon is rendered in an aria-hidden span and must not appear either
-      expect(name).not.toContain(':');
-    }
+    const named = (name: string) =>
+      expect
+        .element(screen.getByRole('treeitem', { name, exact: true }))
+        .toBeInTheDocument();
+    await named('name: Ada'); // string
+    await named('score: 42'); // number
+    await named('active: true'); // boolean
+    await named('nick: null'); // null
+    await named('nested: 2 keys'); // object container
   });
 
-  test('container accessible name keeps key and count, drops brackets', async () => {
-    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+  test('array treeitem names: count for the array, value alone for elements', async () => {
+    const screen = await render(
+      <TestViewer value={JSON.stringify({ list: ['alpha', 7] })} />,
+    );
     await waitForStatus('done');
-    const usersEl = screen
-      .getByRole('treeitem', { name: /users/ })
-      .element() as HTMLElement;
-    const name = accessibleText(usersEl);
-    expect(name).toContain('"users"');
-    expect(name).toContain('5 items');
-    expect(name).not.toMatch(/[{}[\]:…]/);
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'list: 2 items', exact: true }))
+      .toBeInTheDocument();
+    // Array elements have no key — the name is the value alone; the index is
+    // carried by aria-posinset, not the name.
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'alpha', exact: true }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole('treeitem', { name: '7', exact: true }))
+      .toBeInTheDocument();
+  });
+
+  test('empty container announces a zero count', async () => {
+    const screen = await render(
+      <TestViewer value={JSON.stringify({ items: [], info: {} })} />,
+    );
+    await waitForStatus('done');
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'items: 0 items', exact: true }))
+      .toBeInTheDocument();
+    await expect
+      .element(screen.getByRole('treeitem', { name: 'info: 0 keys', exact: true }))
+      .toBeInTheDocument();
   });
 });
