@@ -15,6 +15,7 @@ import {
   type KeyboardEventHandler,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { useRender } from '@base-ui/react/use-render';
 import { SAFE_MAX_SPACER_HEIGHT } from './constants';
 import { RootContext, useRoot, type RootContextValue } from './context';
@@ -445,7 +446,12 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       expectedScrollTopRef.current = null;
     } else {
       expectedScrollTopRef.current = null;
-      setDocScrollTop(factor === 1 ? next : next * factor);
+      // `scroll` is a continuous-priority event — a plain `setState` here is
+      // scheduled, not flushed before paint, so the rendered window lags the
+      // native scroll by a frame and a fast drag flashes blank. `flushSync`
+      // commits the new window within the scroll event, before this frame's
+      // paint, so it moves in lockstep with the native scroll.
+      flushSync(() => setDocScrollTop(factor === 1 ? next : next * factor));
     }
     userOnScroll?.(e);
   };
@@ -458,7 +464,11 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     if (!el || factor === 1) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      setDocScrollTop((cur) => Math.max(0, Math.min(docRange, cur + e.deltaY)));
+      // Same reasoning as `onScroll`: commit synchronously so the window does
+      // not lag the wheel delta by a frame.
+      flushSync(() => {
+        setDocScrollTop((cur) => Math.max(0, Math.min(docRange, cur + e.deltaY)));
+      });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);

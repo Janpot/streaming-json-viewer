@@ -143,4 +143,28 @@ describe('scroll sync', () => {
     expect(viewport.scrollTop).toBe(0);
     expect(windowTop()).toBeLessThan(100);
   });
+
+  // `scroll` is a continuous-priority event: a plain `setState` in the handler
+  // is scheduled, not flushed before paint, so the absolutely-positioned window
+  // div lags the native scroll by a frame and a fast drag flashes blank. The
+  // handler uses `flushSync`, so the repositioned window must be in the DOM
+  // synchronously — before the scroll event returns, with no tick awaited.
+  test('the rendered window commits synchronously within the scroll event', async () => {
+    const screen = await render(<Viewer value={makeBigArray(200)} virtualized />);
+    await settle();
+    const viewport = screen.getByTestId('viewport').element() as HTMLDivElement;
+    const windowTop = () =>
+      parseFloat(
+        (viewport.firstElementChild!.firstElementChild as HTMLDivElement).style.top,
+      );
+
+    expect(windowTop()).toBeLessThan(100); // at rest, near the top
+
+    // A user scrollbar drag: the DOM scroll position moves, then the browser
+    // fires `scroll`. Assert synchronously — no `await` — that the window has
+    // already followed; without `flushSync` it would still read its stale top.
+    viewport.scrollTop = 2000;
+    viewport.dispatchEvent(new Event('scroll'));
+    expect(windowTop()).toBeGreaterThan(1000);
+  });
 });
