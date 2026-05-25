@@ -35,7 +35,7 @@ describe('keyboard', () => {
     expectFocusedRow({ textContains: 'tag-1-b' });
     await userEvent.keyboard('{ArrowDown}');
     // Crossing tag-1-b → user-2 jumps over close `]` of tags and close `}` of
-    // user-1 (both role=presentation). user-2 is the second array element.
+    // user-1 (both role=none). user-2 is the second array element.
     expectFocusedRow({ level: 3, posinset: 2, setsize: 5 });
   });
 

@@ -93,10 +93,10 @@
 .line[data-focused] {
   background: var(--bg-hover);
 }
-.line:focus {
+.property:focus {
   outline: none;
 }
-.line:focus-visible {
+.property:focus-visible > .line {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -138,4 +138,32 @@
   font-size: 10.5px;
   margin-left: 8px;
   font-style: italic;
+}
+
+/* Collapse/expand animation. `interpolate-size` lets `height` interpolate
+ * to/from `auto`. `overflow: clip` clips the content while it slides — `clip`,
+ * not `hidden`, so the group never becomes a block formatting context: a BFC
+ * would contain the close row's sticky negative margin and snap the height by
+ * one row when the transition ends. */
+.group {
+  interpolate-size: allow-keywords;
+}
+.group[data-starting-style],
+.group[data-ending-style] {
+  height: 0;
+  /* a sticky viewer applies an inline one-row negative margin-bottom on the
+     group (the close-row offset); override it to 0 while collapsed so the
+     footprint transitions in step with height instead of snapping at the end */
+  margin-bottom: 0 !important;
+  opacity: 0;
+}
+.group[data-transitioning] {
+  /* The library re-applies the inline negative `margin-bottom` whenever the
+     `sticky` prop toggles; scoping the transition to this attribute keeps that
+     toggle instant and only animates an actual collapse/expand. */
+  transition:
+    height 160ms ease,
+    margin-bottom 160ms ease,
+    opacity 120ms ease;
+  overflow: clip;
 }

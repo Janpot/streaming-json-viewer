@@ -21,6 +21,11 @@ export default defineConfig({
       'streaming-json-viewer': resolve(__dirname, './src/index.ts'),
     },
   },
+  // Pre-bundle `react-dom` up front: the library pulls it in for `flushSync`,
+  // and discovering it mid-run triggers a Vite reload that can flake tests.
+  optimizeDeps: {
+    include: ['react-dom'],
+  },
   test: {
     include: ['tests/**/*.browser.test.{ts,tsx}'],
     setupFiles: ['./tests/setup.ts'],

@@ -23,18 +23,20 @@ export interface TestViewerProps {
 const DEFAULT_HEIGHT = 480;
 const DEFAULT_WIDTH = 800;
 
-const Chevron = () => (
-  <svg
-    width="12"
-    height="12"
-    viewBox="0 0 16 16"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    aria-hidden="true"
-  >
-    <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" fill="none" />
-  </svg>
-);
+function Chevron() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path d="M6 4l4 4-4 4" stroke="currentColor" strokeWidth="1.5" fill="none" />
+    </svg>
+  );
+}
 
 export function TestViewer({
   value,
@@ -69,16 +71,15 @@ export function TestViewer({
           >
             <JsonViewer.Content>
               {() => (
-                <JsonViewer.Group className="tv-group">
-                  {() => (
-                    <JsonViewer.Line className="tv-line">
-                      <JsonViewer.Trigger className="tv-trigger">
-                        <Chevron />
-                      </JsonViewer.Trigger>
-                      <JsonViewer.LineContent />
-                    </JsonViewer.Line>
-                  )}
-                </JsonViewer.Group>
+                <JsonViewer.Property className="tv-property">
+                  <JsonViewer.Line className="tv-line">
+                    <JsonViewer.Trigger className="tv-trigger">
+                      <Chevron />
+                    </JsonViewer.Trigger>
+                    <JsonViewer.LineContent />
+                  </JsonViewer.Line>
+                  <JsonViewer.Children className="tv-group" />
+                </JsonViewer.Property>
               )}
             </JsonViewer.Content>
           </JsonViewer.Viewport>

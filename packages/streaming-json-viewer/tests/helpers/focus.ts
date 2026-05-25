@@ -49,6 +49,21 @@ export function focusedRow(): HTMLElement {
   return el;
 }
 
+/**
+ * The visual row (`.tv-line`) inside a treeitem. The treeitem (`role=treeitem`,
+ * the `Property` element) is the focusable/ARIA node and spans the whole
+ * subtree; its inner `.tv-line` is the single header row that carries the
+ * visual state (`data-focused`, `data-sticky`, the focus outline) and is the
+ * click target.
+ */
+export function lineOf(treeitem: Element): HTMLElement {
+  const line = treeitem.querySelector('.tv-line');
+  if (!(line instanceof HTMLElement)) {
+    throw new Error('lineOf: no .tv-line inside the treeitem');
+  }
+  return line;
+}
+
 export interface RowExpectation {
   property?: string;
   level?: number;

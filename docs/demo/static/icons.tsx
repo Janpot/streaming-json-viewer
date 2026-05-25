@@ -15,3 +15,21 @@ export function Chevron() {
     </svg>
   );
 }
+
+export function Checkmark() {
+  return (
+    <svg
+      width="10"
+      height="10"
+      viewBox="0 0 12 12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 6.5 5 9l4.5-5.5" />
+    </svg>
+  );
+}

@@ -66,10 +66,12 @@ body {
 .tv-line[data-focused] {
   background: var(--bg-hover);
 }
-.tv-line:focus {
+/* The treeitem (.tv-property) is the focusable element; it spans the whole
+ * subtree, so the focus ring is drawn on its own header row (.tv-line) only. */
+.tv-property:focus {
   outline: none;
 }
-.tv-line:focus-visible {
+.tv-property:focus-visible > .tv-line {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }

@@ -6,19 +6,22 @@ import { JsonViewer } from 'streaming-json-viewer';
  * Bare composition — no streaming hook, no status bar. Exercises the sync
  * auto-wrap path inside `<Root>` (i.e., `ParsedJson.from(value)`).
  */
-function Viewer({ value }: { value: unknown }) {
+interface ViewerProps {
+  value: unknown;
+}
+
+function Viewer({ value }: ViewerProps) {
   return (
     <JsonViewer.Root value={value}>
       <JsonViewer.Viewport style={{ width: 400, height: 200 }} data-testid="viewport">
         <JsonViewer.Content>
           {() => (
-            <JsonViewer.Group>
-              {() => (
-                <JsonViewer.Line>
-                  <JsonViewer.LineContent />
-                </JsonViewer.Line>
-              )}
-            </JsonViewer.Group>
+            <JsonViewer.Property>
+              <JsonViewer.Line>
+                <JsonViewer.LineContent />
+              </JsonViewer.Line>
+              <JsonViewer.Children />
+            </JsonViewer.Property>
           )}
         </JsonViewer.Content>
       </JsonViewer.Viewport>

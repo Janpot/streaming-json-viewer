@@ -3,7 +3,14 @@ import { render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { TestViewer } from './helpers/TestViewer';
 import { makeDeeplyNestedFixture, makeMediumFixture, makePushUpFixture } from './helpers/fixtures';
+import { lineOf } from './helpers/focus';
 import { waitForStatus } from './helpers/wait';
+
+// `data-sticky` lives on the visual row (`.tv-line`); `aria-level` lives on its
+// `role=treeitem` parent. Read the level through the treeitem.
+function stickyLevel(line: Element): number {
+  return Number(line.closest('[role="treeitem"]')!.getAttribute('aria-level'));
+}
 
 const ROW_HEIGHT = 22;
 
@@ -45,7 +52,7 @@ describe('sticky headers', () => {
     viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
     await settle();
     const stickyLevels = Array.from(viewport.querySelectorAll<HTMLElement>('[data-sticky]'))
-      .map((el) => Number(el.getAttribute('aria-level')))
+      .map(stickyLevel)
       .sort((a, b) => a - b);
     expect(stickyLevels).toContain(2);
   });
@@ -76,9 +83,7 @@ describe('sticky headers', () => {
 
     // Each pinned row's aria-level corresponds to its depth+1; consecutive
     // pinned rows should have strictly increasing aria-level.
-    const levels = stickyRows
-      .map((el) => Number(el.getAttribute('aria-level')))
-      .sort((a, b) => a - b);
+    const levels = stickyRows.map(stickyLevel).sort((a, b) => a - b);
     for (let i = 1; i < levels.length; i++) {
       expect(levels[i]).toBe(levels[i - 1]! + 1);
     }
@@ -96,9 +101,7 @@ describe('sticky headers', () => {
     expect(stickyLast.length).toBeLessThanOrEqual(1);
     if (stickyLast.length === 1) {
       const all = Array.from(viewport.querySelectorAll<HTMLElement>('[data-sticky]'));
-      const deepest = all.reduce((max, el) =>
-        Number(el.getAttribute('aria-level')) > Number(max.getAttribute('aria-level')) ? el : max,
-      );
+      const deepest = all.reduce((max, el) => (stickyLevel(el) > stickyLevel(max) ? el : max));
       expect(stickyLast[0]).toBe(deepest);
     }
   });
@@ -115,17 +118,17 @@ describe('sticky headers', () => {
     const stickyRows = Array.from(viewport.querySelectorAll<HTMLElement>('[data-sticky]'));
     expect(stickyRows.length).toBeGreaterThan(0);
     const pinned = stickyRows[stickyRows.length - 1]!;
-    const pinnedId = pinned.id;
+    const pinnedId = pinned.closest('[role="treeitem"]')!.id;
     const beforeTop = pinned.getBoundingClientRect().top;
 
     await userEvent.click(pinned);
     await settle();
 
     // After collapse the row may be re-rendered in a different position in the
-    // DOM tree — re-query by id to get the current node.
+    // DOM tree — re-query by id to get the current treeitem.
     const after = document.getElementById(pinnedId)!;
     expect(after.getAttribute('aria-expanded')).toBe('false');
-    const afterTop = after.getBoundingClientRect().top;
+    const afterTop = lineOf(after).getBoundingClientRect().top;
     expect(Math.abs(afterTop - beforeTop)).toBeLessThanOrEqual(ROW_HEIGHT * 1.5);
   });
 
@@ -176,17 +179,17 @@ describe('sticky headers', () => {
       .toMatchScreenshot('stacked-sticky-chain');
   });
 
-  // Gates the content-box clamp in the flow structure (auto-height wrapper +
-  // close row negative margin + wrapper padding): with the wrapper's content
-  // box ending at the close row's top, CSS sticky pushes the pinned header up
-  // by exactly (ROW_HEIGHT − Δ) when the close row is Δ below the slot, so the
-  // header is fully handed off exactly when the close reaches the slot (Δ=0).
-  // If the engine clamped to the padding/border box instead, the negative
-  // margin/padding pair would not move the trigger and mid/gone would fail.
-  // `delta` here = closeRow.top − slot.
-  test('sticky header is pushed up by exactly the close-row overlap', async () => {
+  // The pinned header hands off as its subtree scrolls past. `head`'s
+  // `Children` group carries a negative bottom margin (with the open
+  // `Property`'s compensating padding), so the container's content box ends at
+  // the close row's top; CSS sticky pushes the pinned header up by exactly
+  // (ROW_HEIGHT − Δ) when the close row is Δ below the slot — the header is
+  // fully handed off exactly when the close row reaches the slot (Δ=0).
+  // `delta` here = closeRowTop − slot.
+  test('sticky header is pushed up as its subtree scrolls past the slot', async () => {
     const RH = ROW_HEIGHT;
-    // makePushUpFixture(): `head` array open=line 1 (depth 1), close=line 42.
+    // makePushUpFixture(): `head` array header=line 1 (depth 1), 40 children
+    // on lines 2..41 → the subtree bottom sits at doc-y 42 * ROW_HEIGHT.
     const d = 1;
     const cl = 42;
     const screen = await render(<TestViewer value={makePushUpFixture()} height={300} />);
@@ -194,15 +197,17 @@ describe('sticky headers', () => {
     const viewport = screen.getByTestId('tv-viewport').element() as HTMLDivElement;
 
     const headRelTop = async (delta: number): Promise<number> => {
-      // Put `head`'s close row at `slot + delta` from the viewport top.
+      // Put `head`'s subtree bottom at `slot + delta` from the viewport top.
       viewport.scrollTop = cl * RH - d * RH - delta;
       viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
       await settle();
       const header = Array.from(
         viewport.querySelectorAll<HTMLElement>('[role="treeitem"]'),
-      ).find((el) => el.querySelector('[data-token="property"]')?.textContent === '"head"');
+      ).find(
+        (el) => lineOf(el).querySelector('[data-token="property"]')?.textContent === '"head"',
+      );
       if (!header) throw new Error('head header not found');
-      return header.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      return lineOf(header).getBoundingClientRect().top - viewport.getBoundingClientRect().top;
     };
 
     const slot = d * RH;
@@ -215,7 +220,7 @@ describe('sticky headers', () => {
     expect(Math.abs(pinned1 - slot)).toBeLessThanOrEqual(1.5);
     expect(Math.abs(mid - (slot - RH / 2))).toBeLessThanOrEqual(1.5);
     expect(Math.abs(gone - (slot - RH))).toBeLessThanOrEqual(1.5);
-    // Essence of the gate: the close row actually drives the push-up.
+    // Essence of the gate: the subtree bottom actually drives the push-up.
     expect(pinned2 - mid).toBeGreaterThanOrEqual(RH / 2 - 1.5);
   });
 });

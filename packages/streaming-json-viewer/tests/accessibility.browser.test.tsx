@@ -2,9 +2,9 @@ import { describe, expect, test } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { TestViewer } from './helpers/TestViewer';
-import { accessibleText } from './helpers/aria';
-import { makeMediumFixture } from './helpers/fixtures';
-import { focusedRow, tabIntoTree } from './helpers/focus';
+import { makeMediumFixture, makeTinyFixture } from './helpers/fixtures';
+import { axNameOf } from './helpers/axNames';
+import { focusedRow, lineOf, tabIntoTree } from './helpers/focus';
 import { controlledStream } from './helpers/streams';
 import { waitForStatus } from './helpers/wait';
 
@@ -46,11 +46,11 @@ describe('accessibility', () => {
     await expect.element(usersRow).toHaveAttribute('aria-expanded', 'true');
     expect(idRows.elements().length).toBeGreaterThan(0);
 
-    await userEvent.click(usersRow);
+    await userEvent.click(lineOf(usersRow.element()));
     await expect.element(usersRow).toHaveAttribute('aria-expanded', 'false');
     expect(idRows.elements()).toHaveLength(0);
 
-    await userEvent.click(usersRow);
+    await userEvent.click(lineOf(usersRow.element()));
     await expect.element(usersRow).toHaveAttribute('aria-expanded', 'true');
     expect(idRows.elements().length).toBeGreaterThan(0);
   });
@@ -70,8 +70,9 @@ describe('accessibility', () => {
     await expect.element(titleRow).toHaveAttribute('aria-level', '2');
     const usersRow = screen.getByRole('treeitem', { name: /users/ });
     await expect.element(usersRow).toHaveAttribute('aria-level', '2');
-    // Each user object is inside the users array, one level deeper.
-    const firstUserObject = screen.getByRole('treeitem').filter({ hasText: '4 keys' }).first();
+    // Each user object is inside the users array, one level deeper. A user
+    // object has 4 keys → its accessible name is "4 keys".
+    const firstUserObject = screen.getByRole('treeitem', { name: '4 keys' }).first();
     await expect.element(firstUserObject).toHaveAttribute('aria-level', '3');
   });
 
@@ -83,27 +84,28 @@ describe('accessibility', () => {
     const usersRow = screen.getByRole('treeitem', { name: /users/ });
     await expect.element(usersRow).toHaveAttribute('aria-setsize', '2');
     await expect.element(usersRow).toHaveAttribute('aria-posinset', '2');
-    // Each user object is one of 5 in the users array.
-    const userObjects = screen.getByRole('treeitem').filter({ hasText: '4 keys' });
+    // Each user object is one of 5 in the users array (accessible name "4 keys").
+    const userObjects = screen.getByRole('treeitem', { name: '4 keys' });
     expect(userObjects.elements()).toHaveLength(5);
     const third = userObjects.nth(2);
     await expect.element(third).toHaveAttribute('aria-setsize', '5');
     await expect.element(third).toHaveAttribute('aria-posinset', '3');
   });
 
-  test('every aria-hidden row is also role=presentation', async () => {
-    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+  test('the children of a container are wrapped in a role=group', async () => {
+    // Tall viewer so all 5 user objects render without virtualization clipping.
+    const screen = await render(<TestViewer value={makeMediumFixture()} height={1400} />);
     await waitForStatus('done');
-    const viewport = screen.getByTestId('tv-viewport').element() as HTMLElement;
-    // Close rows are the only aria-hidden rows the viewer emits. Walking by
-    // aria-hidden (rather than a structural marker) checks the contract from
-    // the AT's perspective: anything hidden from it must also have a
-    // presentation role so it is fully excluded from the tree.
-    const hiddenRows = viewport.querySelectorAll('div[aria-hidden="true"]');
-    expect(hiddenRows.length).toBeGreaterThan(0);
-    for (const el of Array.from(hiddenRows)) {
-      expect(el.getAttribute('role')).toBe('presentation');
-    }
+    const usersRow = screen.getByRole('treeitem', { name: /users/ }).element() as HTMLElement;
+    // The `users` treeitem owns a single `role=group` holding its child rows.
+    const group = usersRow.querySelector(':scope > [role="group"]');
+    expect(group).not.toBeNull();
+    expect(group!.querySelectorAll(':scope > [role="treeitem"]').length).toBe(5);
+    // The trailing `]` close row lives inside the same group, last — as a
+    // presentational `role="none"` element, not a sixth treeitem.
+    const closeRow = group!.lastElementChild as HTMLElement;
+    expect(closeRow.getAttribute('role')).toBe('none');
+    expect(closeRow.textContent).toContain(']');
   });
 
   test('exactly one row holds tabindex=0 (roving tabindex)', async () => {
@@ -155,28 +157,35 @@ describe('accessibility', () => {
     await expect.element(status).toHaveAttribute('data-status', 'error');
   });
 
-  test('accessible names exclude brackets, colons, and ellipsis', async () => {
-    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+  // These read each row's name straight from Chrome's accessibility tree
+  // (`axNameOf`), not via `getByRole` — `getByRole` is only used to *locate* the
+  // row. Chrome's accname algorithm collapses the whitespace between adjacent
+  // inline spans, so a row's name only keeps the space after the `:` and before
+  // the `N items` noun if the markup is built to survive that collapse — these
+  // exact assertions are what pin that spacing.
+  test('treeitem accessible name reads "key: value" without quote glyphs', async () => {
+    const screen = await render(<TestViewer value={makeTinyFixture()} />);
     await waitForStatus('done');
-    const treeitems = screen.getByRole('treeitem').elements();
-    expect(treeitems.length).toBeGreaterThan(0);
-    for (const el of treeitems) {
-      const name = accessibleText(el);
-      expect(name, `treeitem accessible name: ${JSON.stringify(name)}`).not.toMatch(/[{}[\]…]/);
-      // colon is rendered in an aria-hidden span and must not appear either
-      expect(name).not.toContain(':');
-    }
+    const nameOf = (q: RegExp) =>
+      axNameOf(screen.getByRole('treeitem', { name: q }).element());
+    expect(await nameOf(/^name/)).toBe('name: Ada'); // string — no quote glyphs
+    expect(await nameOf(/^score/)).toBe('score: 42'); // number
+    expect(await nameOf(/^active/)).toBe('active: true'); // boolean
+    expect(await nameOf(/^nick/)).toBe('nick: null'); // null
+    expect(await nameOf(/^nested/)).toBe('nested: 2 keys'); // object container
   });
 
-  test('container accessible name keeps key and count, drops brackets', async () => {
-    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+  test('array treeitem names: count for the array, value alone for elements', async () => {
+    const screen = await render(
+      <TestViewer value={JSON.stringify({ list: ['alpha', 7] })} />,
+    );
     await waitForStatus('done');
-    const usersEl = screen
-      .getByRole('treeitem', { name: /users/ })
-      .element() as HTMLElement;
-    const name = accessibleText(usersEl);
-    expect(name).toContain('"users"');
-    expect(name).toContain('5 items');
-    expect(name).not.toMatch(/[{}[\]:…]/);
+    const itemNameOf = (q: string | RegExp) =>
+      axNameOf(screen.getByRole('treeitem', { name: q, exact: true }).element());
+    expect(await itemNameOf(/^list/)).toBe('list: 2 items');
+    // Array elements have no key — the name is the value alone; the index is
+    // carried by aria-posinset, not the name.
+    expect(await itemNameOf('alpha')).toBe('alpha');
+    expect(await itemNameOf('7')).toBe('7');
   });
 });

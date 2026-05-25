@@ -3,7 +3,7 @@ import { render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { TestViewer } from './helpers/TestViewer';
 import { makeMediumFixture } from './helpers/fixtures';
-import { focusedRow } from './helpers/focus';
+import { focusedRow, lineOf } from './helpers/focus';
 import { settle } from './helpers/raf';
 import { waitForStatus } from './helpers/wait';
 
@@ -30,9 +30,9 @@ describe('mouse and keyboard', () => {
     await userEvent.click(titleRow);
     const el = focusedRow();
     expect(el.matches(':focus-visible')).toBe(false);
-    expect(isOutlineVisible(el)).toBe(false);
+    expect(isOutlineVisible(lineOf(el))).toBe(false);
     // data-focused IS set so the user still gets visual feedback.
-    expect(el.hasAttribute('data-focused')).toBe(true);
+    expect(lineOf(el).hasAttribute('data-focused')).toBe(true);
   });
 
   test('tabbing into the tree DOES show focus-visible outline', async () => {
@@ -42,7 +42,7 @@ describe('mouse and keyboard', () => {
     await userEvent.tab(); // first treeitem
     const el = focusedRow();
     expect(el.matches(':focus-visible')).toBe(true);
-    expect(isOutlineVisible(el)).toBe(true);
+    expect(isOutlineVisible(lineOf(el))).toBe(true);
   });
 
   test('arrow-key navigation preserves focus-visible across rows', async () => {
@@ -53,7 +53,7 @@ describe('mouse and keyboard', () => {
     await userEvent.keyboard('{ArrowDown}');
     const el = focusedRow();
     expect(el.matches(':focus-visible')).toBe(true);
-    expect(isOutlineVisible(el)).toBe(true);
+    expect(isOutlineVisible(lineOf(el))).toBe(true);
   });
 
   test('click after keyboard nav drops focus-visible', async () => {
@@ -78,12 +78,13 @@ describe('mouse and keyboard', () => {
     await userEvent.tab(); // leading button
     await userEvent.tab(); // first treeitem
     const focused = focusedRow();
-    expect(focused.hasAttribute('data-focused')).toBe(true);
+    const focusedLine = lineOf(focused);
+    expect(focusedLine.hasAttribute('data-focused')).toBe(true);
 
     // Move focus to the trailing button outside the viewer.
     const trailing = screen.getByTestId('trailing-button').element() as HTMLElement;
     trailing.focus();
-    await expect.element(focused).not.toHaveAttribute('data-focused');
+    await expect.element(focusedLine).not.toHaveAttribute('data-focused');
     // The row still owns the tab stop so keyboard users can re-enter the tree.
     expect(focused.getAttribute('tabindex')).toBe('0');
 
@@ -91,7 +92,7 @@ describe('mouse and keyboard', () => {
     const leading = screen.getByTestId('leading-button').element() as HTMLElement;
     leading.focus();
     await userEvent.tab();
-    await expect.element(focused).toHaveAttribute('data-focused');
+    await expect.element(focusedLine).toHaveAttribute('data-focused');
   });
 
   test('Tab after click + ArrowDown leaves the viewer', async () => {
@@ -136,15 +137,16 @@ describe('mouse and keyboard', () => {
     const screen = await render(<TestViewer value={makeMediumFixture()} />);
     await waitForStatus('done');
     const usersRow = screen.getByRole('treeitem', { name: /users/ }).element() as HTMLElement;
-    const trigger = usersRow.querySelector('.tv-trigger') as HTMLElement;
+    const usersLine = lineOf(usersRow);
+    const trigger = usersLine.querySelector('.tv-trigger') as HTMLElement;
     expect(trigger).not.toBeNull();
     expect(trigger.getAttribute('data-state')).toBe('open');
 
-    await userEvent.click(usersRow);
+    await userEvent.click(usersLine);
     expect(trigger.isConnected).toBe(true);
     expect(trigger.getAttribute('data-state')).toBe('closed');
 
-    await userEvent.click(usersRow);
+    await userEvent.click(usersLine);
     expect(trigger.isConnected).toBe(true);
     expect(trigger.getAttribute('data-state')).toBe('open');
   });
