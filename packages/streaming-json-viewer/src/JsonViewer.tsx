@@ -59,7 +59,12 @@ export interface RootProps {
   sticky?: boolean;
 }
 
-function Root({ value, children, virtualized = false, sticky = false }: RootProps) {
+function Root({
+  value,
+  children,
+  virtualized = false,
+  sticky = false,
+}: RootProps) {
   // Mirrors the fetch/URL/Request pattern: an instance is the unambiguous
   // pre-built handoff; anything else is auto-converted. Memoized so the
   // tree (and its ids) survives renders where `value` ref is stable.
@@ -202,8 +207,15 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   if (!renderRow) {
     throw new Error('JsonViewer.Viewport requires a JsonViewer.Content child');
   }
-  const { nodes, focusedId, setFocused, toggleCollapse, instanceId, virtualized, sticky } =
-    useRoot();
+  const {
+    nodes,
+    focusedId,
+    setFocused,
+    toggleCollapse,
+    instanceId,
+    virtualized,
+    sticky,
+  } = useRoot();
   const totalLines = nodes.length === 0 ? 0 : nodes[0]!.subtreeLines;
   const shouldFocusDomRef = useRef(false);
   // The focused row's DOM element from the previous commit, plus whether it
@@ -283,6 +295,13 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   //    grows `totalLines` (see jitter.browser.test.tsx). The rounding wobble
   //    passes through `translateY` and cancels in the row/wrapper composition.
   const scrollTop = factor === 1 ? docScrollTop : Math.round(docScrollTop / factor);
+
+  // The inverse-sticky window applies to every virtualized viewer; the nested
+  // sticky-header chain renders inside it (the headers are still `position:
+  // sticky` against the viewport, and compose identically at rest). Computed
+  // here so `onScroll` / the wheel handler below can decide whether to skip
+  // `flushSync`.
+  const useInverseSticky = virtualized && totalLines > 0;
 
   // Keep the DOM scrollbar in sync with the derived `scrollTop`. Fires when
   // `docScrollTop` changes for a non-scroll reason (keyboard nav, sticky
@@ -446,12 +465,23 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       expectedScrollTopRef.current = null;
     } else {
       expectedScrollTopRef.current = null;
-      // `scroll` is a continuous-priority event — a plain `setState` here is
-      // scheduled, not flushed before paint, so the rendered window lags the
-      // native scroll by a frame and a fast drag flashes blank. `flushSync`
-      // commits the new window within the scroll event, before this frame's
-      // paint, so it moves in lockstep with the native scroll.
-      flushSync(() => setDocScrollTop(factor === 1 ? next : next * factor));
+      const nextDoc = factor === 1 ? next : next * factor;
+      if (useInverseSticky) {
+        // Inverse-sticky path: the window is `position: sticky`, so a frame of
+        // render lag pins the overscan buffer to the viewport edge rather than
+        // flashing blank — no synchronous commit needed, let the update batch.
+        // Applied at factor>1 too (drag): the sticky window covers it instead
+        // of `flushSync`.
+        setDocScrollTop(nextDoc);
+      } else {
+        // `scroll` is a continuous-priority event — a plain `setState` here is
+        // scheduled, not flushed before paint, so the rendered window lags the
+        // native scroll by a frame and a fast drag flashes blank. `flushSync`
+        // commits within the scroll event, in lockstep with the native scroll.
+        // Still required for the compressed (`factor>1`) drag: its per-frame
+        // doc travel (1 thumb-px = `factor` doc-px) outruns the buffer.
+        flushSync(() => setDocScrollTop(nextDoc));
+      }
     }
     userOnScroll?.(e);
   };
@@ -464,15 +494,23 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     if (!el || factor === 1) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      // Same reasoning as `onScroll`: commit synchronously so the window does
-      // not lag the wheel delta by a frame.
-      flushSync(() => {
+      const advance = () =>
         setDocScrollTop((cur) => Math.max(0, Math.min(docRange, cur + e.deltaY)));
-      });
+      if (useInverseSticky) {
+        // Wheel advances `docScrollTop` by real-px `deltaY` (small per event),
+        // which fits inside the inverse-sticky buffer — skip the synchronous
+        // commit. Trades ~1 frame of input latency for cheaper renders; the
+        // sticky window covers any transient docScrollTop/scrollTop mismatch.
+        advance();
+      } else {
+        // Same reasoning as `onScroll`: commit synchronously so the window does
+        // not lag the wheel delta by a frame.
+        flushSync(advance);
+      }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [factor, docRange]);
+  }, [factor, docRange, useInverseSticky]);
 
   const startIdx = virtualized
     ? Math.max(0, Math.floor(docScrollTop / ROW_HEIGHT) - OVERSCAN)
@@ -702,12 +740,23 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // stacking. `translateY` is 0 at factor==1 and the single capped-spacer
   // offset at factor>1.
   let windowTop = 0;
+  let stickyWindowH = 0;
   if (nodes.length > 0 && totalLines > 0) {
     const firstLine = Math.min(Math.max(0, startIdx), totalLines - 1);
     const at = getLineAt(firstLine, nodes);
     const preFlow = (at ? at.path.length : 0) * ROW_HEIGHT;
     windowTop = startIdx * ROW_HEIGHT + translateY - preFlow;
+    // Real-px height of the rendered window: the pre-flow ancestor rows plus
+    // the windowed lines. Feeds the inverse-sticky insets below.
+    stickyWindowH = preFlow + (endIdx - startIdx) * ROW_HEIGHT;
   }
+  // Inverse-sticky geometry (used only when `useInverseSticky`). The window
+  // sticks to whichever viewport edge it scrolls toward via equal negative
+  // top/bottom insets; the positive part of its offset is a spacer div and the
+  // negative part (possible at `factor>1`) rides on the window's `marginTop`.
+  const stickyInset = Math.min(0, containerHeight - stickyWindowH);
+  const stickyTopSpacer = Math.max(0, windowTop);
+  const stickyNegPull = Math.min(0, windowTop);
 
   // Restore DOM focus to the focused row after commits where:
   //  - user interaction (click, keyboard, collapse toggle) set
@@ -746,7 +795,30 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     prevFocusedElHadFocusRef.current = el !== null && el === document.activeElement;
   });
 
-  const mainContent: ReactNode = (
+  const mainContent: ReactNode = useInverseSticky ? (
+    // Inverse-sticky window: one `position: sticky` block pinned to whichever
+    // viewport edge it scrolls toward (equal negative `top`/`bottom` insets),
+    // so render lag shows stale overscan rows instead of blank. The positive
+    // part of the window offset is a spacer div; the negative part — possible
+    // at `factor>1`, where the compressed `translateY` can pull `windowTop`
+    // above the spacer top — rides on the window's `marginTop`. `overflow:
+    // clip` (which, unlike `hidden`/`auto`, is NOT a scroll container and so
+    // does not capture the sticky) absorbs the window's bottom overflow near
+    // the document end without extending the scroll range.
+    <div style={{ height: spacerHeight, position: 'relative', overflow: 'clip' }}>
+      <div style={{ height: stickyTopSpacer }} />
+      <div
+        style={{
+          position: 'sticky',
+          top: stickyInset,
+          bottom: stickyInset,
+          marginTop: stickyNegPull,
+        }}
+      >
+        {spacerChildren}
+      </div>
+    </div>
+  ) : (
     <div style={{ height: spacerHeight, position: 'relative' }}>
       <div style={{ position: 'absolute', top: windowTop, left: 0, right: 0 }}>
         {spacerChildren}

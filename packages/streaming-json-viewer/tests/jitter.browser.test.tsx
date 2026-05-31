@@ -5,79 +5,67 @@ import { controlledStream } from './helpers/streams';
 import { settle } from './helpers/raf';
 import { waitForStatus } from './helpers/wait';
 
-// Lower the spacer cap so we hit factor>1 mode with a small number of rows.
-// Cap = 1000 px = ~45 rows. Two ~60-row chunks easily put `fullHeight` above
-// the cap and keep `factor` drifting between chunks.
+// Lower the spacer cap so a small stream enters factor>1 (compressed-scrollbar)
+// mode: cap = 1000px ≈ 45 rows, so a couple of ~60-row chunks push `fullHeight`
+// past it and keep `factor` drifting between chunks.
 vi.mock('../src/constants', () => ({ SAFE_MAX_SPACER_HEIGHT: 1_000 }));
 
-describe('streaming jitter (factor>1 with growing totalLines)', () => {
-  test('row positions stay bit-stable as totalLines grows past the cap', async () => {
+const CAP = 1_000;
+
+describe('streaming at factor>1 (inverse-sticky window)', () => {
+  // The inverse-sticky window is compositor-pinned, so it keeps covering the
+  // viewport (no blank gap) as `totalLines` grows during streaming — even while
+  // scrolled mid-document, where `factor` is actively drifting. (The older
+  // absolute-window path kept positions bit-exact here but blanked on hard
+  // scrollbar drags; the sticky window trades exact position stability for
+  // guaranteed coverage.)
+  test('the rendered window keeps covering the viewport as totalLines grows', async () => {
     const ctrl = controlledStream();
     const screen = await render(<TestViewer value={ctrl.stream} height={400} />);
     await waitForStatus('streaming');
 
-    // Phase 1: feed enough rows to enter factor>1 mode. JSONL is the simplest
-    // shape — each row is a single-line primitive at depth 0, so we exercise
-    // the outermost-row positioning path.
-    ctrl.push(
-      Array.from({ length: 60 }, (_, i) => JSON.stringify({ i })).join('\n') + '\n',
-    );
+    // Feed enough rows to enter factor>1 mode (JSONL primitives, one line each
+    // at depth 0 — the outermost-row positioning path).
+    ctrl.push(Array.from({ length: 60 }, (_, i) => JSON.stringify({ i })).join('\n') + '\n');
     await settle(4);
 
     const viewport = screen.getByTestId('tv-viewport').element() as HTMLDivElement;
-    // Compare composed viewport-relative tops (what the user actually sees),
-    // not inline `style.top` — that's relative to the row's wrapper and the
-    // wrapper compresses with `factor`. The point of the float-positioning
-    // fix is that the *composed* position is stable; the individual offsets
-    // both move and cancel.
-    const snap = () => {
-      const vpTop = viewport.getBoundingClientRect().top;
-      return new Map(
-        Array.from(viewport.querySelectorAll<HTMLElement>('[role="treeitem"][id]')).map(
-          (el) => [el.id, el.getBoundingClientRect().top - vpTop] as const,
-        ),
-      );
+    // mainContent = <wrapper><topSpacer/><stickyWindow/></wrapper>.
+    const wrapper = () => viewport.firstElementChild as HTMLDivElement;
+    const stickyWindow = () => wrapper().lastElementChild as HTMLDivElement;
+    const coversViewport = () => {
+      const vp = viewport.getBoundingClientRect();
+      const w = stickyWindow().getBoundingClientRect();
+      return w.top <= vp.top + 1 && w.bottom >= vp.bottom - 1;
+    };
+    const aRowIsVisible = () => {
+      const vp = viewport.getBoundingClientRect();
+      return Array.from(viewport.querySelectorAll<HTMLElement>('[role="treeitem"]')).some((r) => {
+        const rr = r.getBoundingClientRect();
+        return rr.bottom > vp.top && rr.top < vp.bottom;
+      });
     };
 
-    // Cause B (at scrollTop=0): factor drift across chunks must not shift
-    // existing rows.
-    const beforeAtTop = snap();
-    expect(beforeAtTop.size).toBeGreaterThan(5);
-    ctrl.push(
-      Array.from({ length: 60 }, (_, i) => JSON.stringify({ i: i + 60 })).join('\n') + '\n',
-    );
-    await settle(4);
-    const afterAtTop = snap();
+    // Confirm we're actually in factor>1 mode: the spacer is capped.
+    expect(parseFloat(wrapper().style.height)).toBe(CAP);
 
-    for (const [id, before] of beforeAtTop) {
-      const after = afterAtTop.get(id);
-      if (after !== undefined) {
-        // Allow 1/64 px tolerance — that's the bounding-rect quantization
-        // Blink applies. The pre-fix drift was 1+ pixels, easily caught.
-        expect(after, `row ${id} drifted at scrollTop=0`).toBeCloseTo(before, 1);
-      }
-    }
-
-    // Cause A: scroll mid-document, then grow further.
+    // Scroll mid-document, then grow the document further so `factor` drifts.
+    // The sticky window must keep covering the viewport with rendered rows.
     viewport.scrollTop = 200;
     viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
     await settle(2);
+    expect(coversViewport(), 'window covers viewport after mid-scroll').toBe(true);
+    expect(aRowIsVisible(), 'a row is rendered in the viewport after mid-scroll').toBe(true);
 
-    const beforeScrolled = snap();
-    expect(beforeScrolled.size).toBeGreaterThan(5);
-    ctrl.push(
-      Array.from({ length: 60 }, (_, i) => JSON.stringify({ i: i + 120 })).join('\n') + '\n',
-    );
+    ctrl.push(Array.from({ length: 60 }, (_, i) => JSON.stringify({ i: i + 60 })).join('\n') + '\n');
+    ctrl.push(Array.from({ length: 60 }, (_, i) => JSON.stringify({ i: i + 120 })).join('\n') + '\n');
     ctrl.end();
     await waitForStatus('done');
     await settle(4);
-    const afterScrolled = snap();
 
-    for (const [id, before] of beforeScrolled) {
-      const after = afterScrolled.get(id);
-      if (after !== undefined) {
-        expect(after, `row ${id} drifted at scrollTop>0`).toBeCloseTo(before, 1);
-      }
-    }
+    expect(coversViewport(), 'window still covers viewport after streaming grows totalLines').toBe(
+      true,
+    );
+    expect(aRowIsVisible(), 'a row is still rendered in the viewport after growth').toBe(true);
   });
 });
