@@ -9,6 +9,120 @@ export function nodeSubtreeLines(node: TreeNode): number {
   return 2 + node.childrenSum;
 }
 
+// --- Fenwick tree (binary indexed tree) over a container's children ---------
+//
+// A wide container (flat array / big object) is the one place the tree walks
+// degrade to O(width): `getLineAt` and `getNodeLineIdx` scan `childIds`
+// linearly, summing each child's `subtreeLines`. For a 100k-item array
+// scrolled to the bottom that's ~100k iterations per render. A Fenwick tree
+// over those `subtreeLines` makes the prefix-sum and prefix-search O(log
+// width). It's attached lazily — only once a container crosses
+// `FENWICK_THRESHOLD` children — so deep/narrow JSON keeps the cache-friendly
+// linear scan and pays nothing. The tree is append-only during ingest, so the
+// BIT only ever grows or has entries adjusted (never removed).
+//
+// All indices below are 1-indexed (Fenwick convention); child at 0-based
+// `siblingIdx` lives at BIT slot `siblingIdx + 1`.
+
+const FENWICK_THRESHOLD = 32;
+
+// Sum of `subtreeLines` over the first `k` children (childIds[0..k-1]).
+function bitPrefixSum(tree: Int32Array, k: number): number {
+  let s = 0;
+  for (let i = k; i > 0; i -= i & -i) s += tree[i]!;
+  return s;
+}
+
+// Largest count `pos` of leading children whose cumulative `subtreeLines` is
+// `<= target`. The child *containing* line offset `target` is then
+// `childIds[pos]`, with `bitPrefixSum(tree, pos)` lines before it. When
+// `target >= childrenSum`, `pos === n` (offset lies past the last child, i.e.
+// on the close row).
+function bitLowerBound(tree: Int32Array, n: number, target: number): number {
+  let pos = 0;
+  let rem = target;
+  let pw = 1;
+  while (pw << 1 <= n) pw <<= 1;
+  for (; pw > 0; pw >>= 1) {
+    const next = pos + pw;
+    if (next <= n && tree[next]! <= rem) {
+      pos = next;
+      rem -= tree[next]!;
+    }
+  }
+  return pos;
+}
+
+// Add `delta` to the child at 1-indexed slot `i`.
+function bitAdd(tree: Int32Array, n: number, i: number, delta: number) {
+  for (; i <= n; i += i & -i) tree[i]! += delta;
+}
+
+// Build a container's BIT from scratch over its current children. O(width).
+function fenwickBuild(nodes: TreeNode[], c: ContainerNode) {
+  const n = c.childIds.length;
+  let cap = 2;
+  while (cap < n + 1) cap <<= 1;
+  const tree = new Int32Array(cap);
+  for (let i = 1; i <= n; i++) tree[i] = nodes[c.childIds[i - 1]!]!.subtreeLines;
+  for (let i = 1; i <= n; i++) {
+    const j = i + (i & -i);
+    if (j <= n) tree[j]! += tree[i]!;
+  }
+  c.bit = tree;
+}
+
+// Maintain a parent's BIT after a child has been pushed to `childIds`. Builds
+// the BIT on the threshold-crossing push, then appends in O(log width).
+function fenwickOnAppend(nodes: TreeNode[], parent: ContainerNode) {
+  const n = parent.childIds.length; // 1-indexed slot of the just-pushed child
+  let tree = parent.bit;
+  if (!tree) {
+    if (n >= FENWICK_THRESHOLD) fenwickBuild(nodes, parent);
+    return;
+  }
+  if (n + 1 > tree.length) {
+    const grown = new Int32Array(tree.length * 2);
+    grown.set(tree);
+    parent.bit = grown;
+    tree = grown;
+  }
+  // Incremental Fenwick append: the new slot sums itself plus the already-built
+  // lower entries it covers.
+  tree[n] = nodes[parent.childIds[n - 1]!]!.subtreeLines;
+  const lsb = n & -n;
+  for (let k = 1; k < lsb; k <<= 1) tree[n]! += tree[n - k]!;
+}
+
+// Locate the child of `c` whose line span contains the container-relative line
+// offset `rel`: returns its index and `before` = the sum of `subtreeLines` over
+// the preceding siblings (so the child's first line is `childBase + before`).
+// O(log width) via the BIT when present, else an O(width) scan. For `rel <= 0`
+// returns the first child; for `rel >= childrenSum` returns
+// `{ idx: childIds.length, before: childrenSum }` (offset past the last child).
+// Lets the renderer jump straight to the first child overlapping the window
+// instead of scanning every sibling each render.
+export function childAtOffset(
+  nodes: TreeNode[],
+  c: ContainerNode,
+  rel: number,
+): { idx: number; before: number } {
+  if (rel <= 0) return { idx: 0, before: 0 };
+  if (c.bit) {
+    const idx = bitLowerBound(c.bit, c.childIds.length, rel);
+    return { idx, before: bitPrefixSum(c.bit, idx) };
+  }
+  const ids = c.childIds;
+  let idx = 0;
+  let before = 0;
+  for (; idx < ids.length; idx++) {
+    const sub = nodes[ids[idx]!]!.subtreeLines;
+    if (before + sub > rel) break;
+    before += sub;
+  }
+  return { idx, before };
+}
+
 export function propagateSubtreeChange(nodes: TreeNode[], fromId: number) {
   let cur = fromId;
   while (cur !== -1) {
@@ -19,7 +133,9 @@ export function propagateSubtreeChange(nodes: TreeNode[], fromId: number) {
     const delta = newVal - oldVal;
     node.subtreeLines = newVal;
     if (node.parentId !== -1) {
-      (nodes[node.parentId] as ContainerNode).childrenSum += delta;
+      const parent = nodes[node.parentId] as ContainerNode;
+      parent.childrenSum += delta;
+      if (parent.bit) bitAdd(parent.bit, parent.childIds.length, node.siblingIdx + 1, delta);
     }
     cur = node.parentId;
   }
@@ -46,6 +162,7 @@ export function createTreeBuilder(): TreeBuilder {
       parent.childIds.push(id);
       parent.childrenSum += node.subtreeLines;
       nodes.push(node);
+      fenwickOnAppend(nodes, parent);
       propagateSubtreeChange(nodes, parentId);
     } else {
       node.parentId = -1;
@@ -148,16 +265,32 @@ export function getLineAt(targetIdx: number, nodes: TreeNode[]): LineLookupResul
     }
 
     let descended = false;
-    for (const cid of node.childIds) {
-      const cc = nodes[cid]!.subtreeLines;
-      if (remaining < cc) {
-        curId = cid;
+    const container = node as ContainerNode;
+    if (container.bit) {
+      // O(log width): find the child holding line offset `remaining`, skipping
+      // the leading siblings' lines in one prefix-sum read.
+      const n = container.childIds.length;
+      const pos = bitLowerBound(container.bit, n, remaining);
+      const before = bitPrefixSum(container.bit, pos);
+      remaining -= before;
+      lineIdx += before;
+      if (pos < n) {
+        curId = container.childIds[pos]!;
         if (!transparent) depth += 1;
         descended = true;
-        break;
       }
-      remaining -= cc;
-      lineIdx += cc;
+    } else {
+      for (const cid of node.childIds) {
+        const cc = nodes[cid]!.subtreeLines;
+        if (remaining < cc) {
+          curId = cid;
+          if (!transparent) depth += 1;
+          descended = true;
+          break;
+        }
+        remaining -= cc;
+        lineIdx += cc;
+      }
     }
     if (!descended) {
       if (!transparent && remaining === 0) {
@@ -316,9 +449,14 @@ export function getNodeLineIdx(nodes: TreeNode[], id: number): number | null {
     const c = parent as ContainerNode;
     if (!c.transparent) lineIdx += 1;
     const targetChild = path[i + 1]!;
-    for (const cid of c.childIds) {
-      if (cid === targetChild) break;
-      lineIdx += nodes[cid]!.subtreeLines;
+    if (c.bit) {
+      // Lines before the target child = prefix sum over its leading siblings.
+      lineIdx += bitPrefixSum(c.bit, nodes[targetChild]!.siblingIdx);
+    } else {
+      for (const cid of c.childIds) {
+        if (cid === targetChild) break;
+        lineIdx += nodes[cid]!.subtreeLines;
+      }
     }
   }
   return lineIdx;

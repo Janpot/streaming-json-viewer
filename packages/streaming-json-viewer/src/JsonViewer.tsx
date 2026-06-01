@@ -20,6 +20,7 @@ import { useRender } from '@base-ui/react/use-render';
 import { SAFE_MAX_SPACER_HEIGHT } from './constants';
 import { RootContext, useRoot, type RootContextValue } from './context';
 import {
+  childAtOffset,
   deepestVisibleAncestor,
   firstOpenLine,
   getLineAt,
@@ -549,18 +550,23 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
       }
       const nextDepth = transparent ? depth : depth + 1;
       const targetY = docScrollTop + nextDepth * ROW_HEIGHT;
-      let childOpen = transparent ? curOpen : curOpen + 1;
+      const firstChildOpen = transparent ? curOpen : curOpen + 1;
       let nextId = -1;
       let nextOpen = 0;
-      for (const childId of cc.childIds) {
-        const child = nodes[childId]!;
-        const childEnd = (childOpen + child.subtreeLines) * ROW_HEIGHT;
-        if (childOpen * ROW_HEIGHT <= targetY && targetY < childEnd) {
-          nextId = childId;
-          nextOpen = childOpen;
-          break;
+      // Jump straight to the child covering `targetY` (O(log width) via the BIT)
+      // instead of scanning the sibling list each render.
+      const rel = targetY / ROW_HEIGHT - firstChildOpen;
+      if (rel >= 0) {
+        const { idx, before } = childAtOffset(nodes, cc, rel);
+        if (idx < cc.childIds.length) {
+          const childId = cc.childIds[idx]!;
+          const childOpen = firstChildOpen + before;
+          const childEnd = (childOpen + nodes[childId]!.subtreeLines) * ROW_HEIGHT;
+          if (childOpen * ROW_HEIGHT <= targetY && targetY < childEnd) {
+            nextId = childId;
+            nextOpen = childOpen;
+          }
         }
-        childOpen += child.subtreeLines;
       }
       if (nextId < 0) break;
       curId = nextId;
@@ -623,12 +629,15 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     // Transparent container: no own row; pass children through at same depth.
     if (isExpanded && isTransparent) {
       const out: ReactNode[] = [];
-      let cursor = lineIdx;
-      for (const cid of c!.childIds) {
-        const child = nodes[cid]!;
+      const childBase = lineIdx; // no own open row
+      const { idx, before } = childAtOffset(nodes, c!, startIdx - childBase);
+      let cursor = childBase + before;
+      for (let j = idx; j < c!.childIds.length; j++) {
+        if (cursor >= endIdx) break; // past the window; later siblings can't overlap
+        const cid = c!.childIds[j]!;
         const r = renderNode(cid, cursor, depth);
         if (r != null) out.push(r);
-        cursor += child.subtreeLines;
+        cursor += nodes[cid]!.subtreeLines;
       }
       return out.length > 0 ? <>{out}</> : null;
     }
@@ -649,12 +658,15 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     let closeRow: ReactNode = null;
     if (isExpanded) {
       const childNodes: ReactNode[] = [];
-      let cursor = lineIdx + 1;
-      for (const cid of c!.childIds) {
-        const child = nodes[cid]!;
+      const childBase = lineIdx + 1; // first child sits below this open row
+      const { idx, before } = childAtOffset(nodes, c!, startIdx - childBase);
+      let cursor = childBase + before;
+      for (let j = idx; j < c!.childIds.length; j++) {
+        if (cursor >= endIdx) break; // past the window; later siblings can't overlap
+        const cid = c!.childIds[j]!;
         const r = renderNode(cid, cursor, depth + 1);
         if (r != null) childNodes.push(r);
-        cursor += child.subtreeLines;
+        cursor += nodes[cid]!.subtreeLines;
       }
       interior = childNodes;
 
