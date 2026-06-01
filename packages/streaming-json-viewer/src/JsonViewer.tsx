@@ -242,6 +242,12 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // because the browser coalesces a programmatic write and a user scroll in the
   // same frame into a single event (which then carries the user's value).
   const expectedScrollTopRef = useRef<number | null>(null);
+  // Mirror of the DOM `scrollTop`, kept in sync without reading it: updated on
+  // every `scroll` event and after each programmatic write. The scrollbar-sync
+  // effect compares against this instead of touching `el.scrollTop`, which in a
+  // layout effect would force a synchronous reflow of the just-committed sticky
+  // DOM every frame (a measured scroll hot spot).
+  const domScrollTopRef = useRef(0);
 
   const setRefs = useCallback(
     (el: HTMLDivElement | null) => {
@@ -311,11 +317,17 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // echo without round-tripping the value back through event conversion.
   useLayoutEffect(() => {
     const el = viewportRef.current;
-    if (!el || el.scrollTop === scrollTop) return;
+    // Compare against the tracked DOM position rather than reading `el.scrollTop`
+    // (a forced reflow). On a user scroll the DOM already matches the derived
+    // `scrollTop`, so this returns without touching layout; only a non-scroll
+    // change (keyboard nav, sticky toggle, `factor` shift, wheel) writes.
+    if (!el || domScrollTopRef.current === scrollTop) return;
     el.scrollTop = scrollTop;
     // Read back: the browser may clamp/quantise the written value, and the
     // echo `scroll` event will carry that stored value, not what we assigned.
-    expectedScrollTopRef.current = el.scrollTop;
+    const applied = el.scrollTop;
+    expectedScrollTopRef.current = applied;
+    domScrollTopRef.current = applied;
   }, [scrollTop]);
 
   // Click-to-collapse on a sticky header should keep the row pinned at the
@@ -459,6 +471,9 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
 
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const next = e.currentTarget.scrollTop;
+    // The DOM is now at `next` — record it so the scrollbar-sync effect can
+    // detect "already in sync" without reading `scrollTop` back.
+    domScrollTopRef.current = next;
     // A position matching our last programmatic write is that write's echo;
     // anything else is a real user scroll (see `expectedScrollTopRef`). Either
     // way the expectation is now spent, so clear it.
