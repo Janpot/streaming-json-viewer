@@ -910,6 +910,15 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
           top: stickyInset,
           bottom: stickyInset,
           marginTop: stickyNegPull,
+          // Lock the sticky box to the line-count height it's positioned for.
+          // `position: sticky` resolves against its own content height, so a
+          // collapse animation (which keeps rendering the closing subtree's
+          // full snapshot while `totalLines` has already snapped to collapsed)
+          // would otherwise inflate the box and mis-resolve the window for a
+          // frame. With a fixed height the snapshot overflows instead of growing
+          // the box, so the window stays put. Steady state: content == this, so
+          // it's a no-op.
+          height: stickyWindowH,
         }}
       >
         {spacerChildren}

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test } from 'vitest';
 import { render } from 'vitest-browser-react';
 import { userEvent } from 'vitest/browser';
 import { JsonViewer } from 'streaming-json-viewer';
@@ -42,6 +42,10 @@ function makeBigArray(count = 200): number[] {
 }
 const TOTAL_TREEITEMS = 201;
 const SPACER_HEIGHT = 202 * 22;
+
+afterEach(() => {
+  document.querySelectorAll('style[data-test-style]').forEach((s) => s.remove());
+});
 
 describe('virtualized prop', () => {
   test('virtualized={true}: only a windowed slice mounts', async () => {
@@ -189,6 +193,52 @@ describe('scroll sync (inverse-sticky, factor === 1)', () => {
     const win = stickyWindowOf(viewport);
     expect(parseFloat(win.style.top)).toBeLessThan(0);
     expect(parseFloat(win.style.bottom)).toBeLessThan(0);
+
+    // The window's box is locked to an explicit pixel height (the line-count
+    // height it's positioned for), not `auto`. `position: sticky` resolves
+    // against its own content height, so an `auto` box would let a collapse
+    // animation's still-mounted snapshot inflate the box and mis-resolve the
+    // window for a frame (the rows jump on collapse). With a fixed height the
+    // snapshot overflows instead — the box stays put.
+    expect(win.style.height).not.toBe('');
+    expect(win.offsetHeight).toBe(parseFloat(win.style.height));
+  });
+
+  test('a collapsing subtree overflows the window box instead of inflating it', async () => {
+    // Repro of the collapse-jump fix: when a container collapses, its closing
+    // subtree's snapshot stays mounted (here kept alive by an injected opacity
+    // transition) while `totalLines` snaps to collapsed. The window is
+    // `position: sticky`, which resolves against its own content height, so if
+    // the box grew with that snapshot the window would mis-resolve and the rows
+    // would jump. The box is height-locked, so the snapshot overflows it.
+    const style = document.createElement('style');
+    style.dataset.testStyle = '';
+    style.textContent = `
+      [role="group"] { transition: opacity 400ms linear !important; }
+      [role="group"][data-ending-style] { opacity: 0; }
+    `;
+    document.head.appendChild(style);
+
+    const big = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
+    const screen = await render(<Viewer value={{ big, after: 1 }} virtualized />);
+    await settle();
+    const viewport = screen.getByTestId('viewport').element() as HTMLDivElement;
+    const win = stickyWindowOf(viewport);
+
+    // Collapse `big` (the depth-1 container with the large subtree).
+    const items = [...viewport.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+    const bigItem = items.find((t) =>
+      t.querySelector('[data-token="property"]')?.textContent?.includes('big'),
+    )!;
+    await userEvent.click(bigItem.firstElementChild as HTMLElement);
+    await settle(); // group is now `ending` — the snapshot is still mounted
+
+    // Box stays locked to the (now smaller) line-count height; the still-mounted
+    // snapshot overflows it rather than growing it. Pre-fix (`height: auto`) the
+    // box would equal its content, so `scrollHeight === offsetHeight`.
+    expect(win.style.height).not.toBe('');
+    expect(win.offsetHeight).toBe(parseFloat(win.style.height));
+    expect(win.scrollHeight).toBeGreaterThan(win.offsetHeight);
   });
 
   // A transparent (streaming/JSONL) root emits no row of its own, so at rest the
