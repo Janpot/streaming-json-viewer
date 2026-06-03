@@ -89,6 +89,23 @@ describe('sticky headers', () => {
     }
   });
 
+  test('highlight tracks the live scroll synchronously, before React re-renders', async () => {
+    // The accent bar is reconciled to the real `scrollTop` inside the scroll
+    // handler (not just from the lagged `docScrollTop` React state), so a fast
+    // scroll can't flash the bar on rows that aren't pinned yet. Proof: fire the
+    // scroll event but DON'T await a settle — no React commit happens here, yet
+    // the highlight must already reflect the new position.
+    const screen = await render(<TestViewer value={makeMediumFixture()} height={300} />);
+    await waitForStatus('done');
+    const viewport = screen.getByTestId('tv-viewport').element() as HTMLDivElement;
+    expect(viewport.querySelectorAll('[data-sticky]').length).toBe(0);
+
+    viewport.scrollTop = 8 * ROW_HEIGHT;
+    viewport.dispatchEvent(new Event('scroll', { bubbles: true }));
+    // No `await settle()` — assert synchronously.
+    expect(viewport.querySelectorAll('[data-sticky]').length).toBeGreaterThan(0);
+  });
+
   test('data-sticky-last appears only on the deepest pinned row', async () => {
     const screen = await render(<TestViewer value={makeMediumFixture()} height={300} />);
     await waitForStatus('done');

@@ -34,13 +34,70 @@ import {
 } from './tree';
 import { LineContext, RenderTreeProvider, ROW_HEIGHT, type LineContextValue } from './Line';
 import { ParsedJson } from './sync';
-import type { ContainerNode, LineCursor } from './types';
+import type { ContainerNode, LineCursor, TreeNode } from './types';
 
 const OVERSCAN = 12;
 
 // A close row has no children of its own; a stable empty value avoids
 // reallocating one per close row on every render.
 const EMPTY_RENDER_TREE = { interior: null, closeRow: null };
+
+// Walk root → deepest non-transparent ancestor whose body covers the viewport at
+// `docScrollTop`. `chainIds` is the pinned ancestor chain; `stuckIds` are the
+// subset that have actually scrolled to their sticky-top (= `(open - depth)*RH <
+// docScrollTop`, the `data-sticky` condition); `deepestStuckId` is the deepest of
+// those (`data-sticky-last`). Used both at render time (with the lagged
+// `docScrollTop` state) and by the real-time highlight override (with the live
+// `el.scrollTop`). O(depth) via `childAtOffset` (the per-container BIT).
+function computeStuckChain(
+  nodes: TreeNode[],
+  docScrollTop: number,
+): { chainIds: number[]; stuckIds: number[]; deepestStuckId: number } {
+  const chainIds: number[] = [];
+  const stuckIds: number[] = [];
+  let deepestStuckId = -1;
+  if (nodes.length === 0) return { chainIds, stuckIds, deepestStuckId };
+  let curId = 0;
+  let curOpen = 0;
+  let depth = 0;
+  for (let guard = 0; guard < 256; guard++) {
+    const cur = nodes[curId];
+    if (!cur || (cur.type !== 'object' && cur.type !== 'array')) break;
+    const cc = cur as ContainerNode;
+    if (cc.collapsed || cc.childIds.length === 0) break;
+    const transparent = cc.transparent === true;
+    if (!transparent) {
+      chainIds.push(curId);
+      if ((curOpen - depth) * ROW_HEIGHT < docScrollTop) {
+        stuckIds.push(curId);
+        deepestStuckId = curId;
+      }
+    }
+    const nextDepth = transparent ? depth : depth + 1;
+    const targetY = docScrollTop + nextDepth * ROW_HEIGHT;
+    const firstChildOpen = transparent ? curOpen : curOpen + 1;
+    let nextId = -1;
+    let nextOpen = 0;
+    const rel = targetY / ROW_HEIGHT - firstChildOpen;
+    if (rel >= 0) {
+      const { idx, before } = childAtOffset(nodes, cc, rel);
+      if (idx < cc.childIds.length) {
+        const childId = cc.childIds[idx]!;
+        const childOpen = firstChildOpen + before;
+        const childEnd = (childOpen + nodes[childId]!.subtreeLines) * ROW_HEIGHT;
+        if (childOpen * ROW_HEIGHT <= targetY && targetY < childEnd) {
+          nextId = childId;
+          nextOpen = childOpen;
+        }
+      }
+    }
+    if (nextId < 0) break;
+    curId = nextId;
+    curOpen = nextOpen;
+    depth = nextDepth;
+  }
+  return { chainIds, stuckIds, deepestStuckId };
+}
 
 export interface RootProps {
   /** A pre-built `ParsedJson` (from `ParsedJson.from` or the
@@ -248,6 +305,14 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // layout effect would force a synchronous reflow of the just-committed sticky
   // DOM every frame (a measured scroll hot spot).
   const domScrollTopRef = useRef(0);
+  // Current render values, mirrored into refs so the real-time sticky-highlight
+  // override (`syncStickyHighlight`) reads live data from event handlers /
+  // effects without being recreated each render.
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const factorRef = useRef(1);
+  const stickyRef = useRef(sticky);
+  stickyRef.current = sticky;
 
   const setRefs = useCallback(
     (el: HTMLDivElement | null) => {
@@ -302,6 +367,40 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   //    grows `totalLines` (see jitter.browser.test.tsx). The rounding wobble
   //    passes through `translateY` and cancels in the row/wrapper composition.
   const scrollTop = factor === 1 ? docScrollTop : Math.round(docScrollTop / factor);
+  factorRef.current = factor;
+
+  // Reconcile the `data-sticky` / `data-sticky-last` highlight to the *live*
+  // scroll position (`el.scrollTop`), independent of React's lagged
+  // `docScrollTop`. The CSS `position: sticky` pinning is real-time, but the
+  // React-rendered highlight lags during fast scroll (no `flushSync`), so the
+  // accent bar can flash on rows that aren't pinned yet. Running this in the same
+  // domain as the pin (the `scroll` event, plus a post-commit pass for rows React
+  // just mounted) keeps the two in lockstep. At rest it matches the React
+  // baseline exactly, so it's a no-op.
+  const syncStickyHighlight = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el || !stickyRef.current) return;
+    // `domScrollTopRef` mirrors the live `el.scrollTop` (set in `onScroll` and by
+    // the scrollbar-sync effect) — use it instead of reading `el.scrollTop`, which
+    // in a layout effect would force a synchronous reflow every commit.
+    const f = factorRef.current;
+    const realDoc = f === 1 ? domScrollTopRef.current : domScrollTopRef.current * f;
+    const { stuckIds, deepestStuckId } = computeStuckChain(nodesRef.current, realDoc);
+    // Clear current marks, then set from the live scroll. Both passes touch only
+    // a few elements (the pinned chain is O(depth)).
+    el.querySelectorAll('[data-sticky], [data-sticky-last]').forEach((m) => {
+      m.removeAttribute('data-sticky');
+      m.removeAttribute('data-sticky-last');
+    });
+    for (const id of stuckIds) {
+      // Property (treeitem) carries the id; its first child is the header Line
+      // (the template is `Property > Line + Children`).
+      const line = document.getElementById(`${instanceId}-line-${id}`)?.firstElementChild;
+      if (!line) continue;
+      line.setAttribute('data-sticky', '');
+      if (id === deepestStuckId) line.setAttribute('data-sticky-last', '');
+    }
+  }, [instanceId]);
 
   // The inverse-sticky window applies to every virtualized viewer; the nested
   // sticky-header chain renders inside it (the headers are still `position:
@@ -329,6 +428,14 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
     expectedScrollTopRef.current = applied;
     domScrollTopRef.current = applied;
   }, [scrollTop]);
+
+  // After every commit (a scroll/wheel/stream/collapse change React just
+  // produced), reconcile the highlight to the live scroll — before paint, and
+  // after the scrollbar-sync effect above has written `el.scrollTop`. Catches
+  // rows React just mounted and overrides any lagged React-rendered highlight.
+  useLayoutEffect(() => {
+    syncStickyHighlight();
+  });
 
   // Click-to-collapse on a sticky header should keep the row pinned at the
   // viewport y where the user clicked. setDocScrollTop runs synchronously
@@ -499,6 +606,9 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
         flushSync(() => setDocScrollTop(nextDoc));
       }
     }
+    // Reconcile the highlight to this real scroll position synchronously, in the
+    // same frame the browser pins — so the accent bar can't lag the pin.
+    syncStickyHighlight();
     userOnScroll?.(e);
   };
 
@@ -540,55 +650,15 @@ const Viewport = forwardRef<HTMLDivElement, ViewportProps>(function Viewport(
   // at viewport-y `K*RH - docScrollTop`. Zero when factor==1 (no cap).
   const translateY = scrollTop - docScrollTop;
 
-  // Walk root → deepest non-transparent ancestor whose body covers the
-  // viewport. Used to mark `data-sticky` on currently-pinned wrappers and
-  // to identify the deepest pinned ancestor for `data-sticky-last`.
-  // `deepestVisuallyStickyId` is the deepest pinned ancestor whose natural
-  // viewport-y has fallen below its sticky-top (= depth*ROW_HEIGHT). At rest
-  // (scrollTop=0) no row is visually sticky even though the root is
-  // technically pinned to its own natural top.
-  const pinnedChainIds: number[] = [];
-  let deepestVisuallyStickyId = -1;
-  if (nodes.length > 0) {
-    let curId = 0;
-    let curOpen = 0;
-    let depth = 0;
-    for (let guard = 0; guard < 256; guard++) {
-      const cur = nodes[curId];
-      if (!cur || (cur.type !== 'object' && cur.type !== 'array')) break;
-      const cc = cur as ContainerNode;
-      if (cc.collapsed || cc.childIds.length === 0) break;
-      const transparent = cc.transparent === true;
-      if (!transparent) {
-        pinnedChainIds.push(curId);
-        if ((curOpen - depth) * ROW_HEIGHT < docScrollTop) deepestVisuallyStickyId = curId;
-      }
-      const nextDepth = transparent ? depth : depth + 1;
-      const targetY = docScrollTop + nextDepth * ROW_HEIGHT;
-      const firstChildOpen = transparent ? curOpen : curOpen + 1;
-      let nextId = -1;
-      let nextOpen = 0;
-      // Jump straight to the child covering `targetY` (O(log width) via the BIT)
-      // instead of scanning the sibling list each render.
-      const rel = targetY / ROW_HEIGHT - firstChildOpen;
-      if (rel >= 0) {
-        const { idx, before } = childAtOffset(nodes, cc, rel);
-        if (idx < cc.childIds.length) {
-          const childId = cc.childIds[idx]!;
-          const childOpen = firstChildOpen + before;
-          const childEnd = (childOpen + nodes[childId]!.subtreeLines) * ROW_HEIGHT;
-          if (childOpen * ROW_HEIGHT <= targetY && targetY < childEnd) {
-            nextId = childId;
-            nextOpen = childOpen;
-          }
-        }
-      }
-      if (nextId < 0) break;
-      curId = nextId;
-      curOpen = nextOpen;
-      depth = nextDepth;
-    }
-  }
+  // Pinned ancestor chain (drives the `pinned` flag below) and the deepest row
+  // that has visually stuck to its sticky-top (`data-sticky-last`), from the
+  // committed `docScrollTop`. The `data-sticky` highlight is also derived here as
+  // a baseline, but reconciled to the live scroll by `syncStickyHighlight` (see
+  // below) so it doesn't lag during fast scroll.
+  const { chainIds: pinnedChainIds, deepestStuckId: deepestVisuallyStickyId } = computeStuckChain(
+    nodes,
+    docScrollTop,
+  );
   const pinnedSet = new Set(pinnedChainIds);
 
   // Determine which row should carry tabIndex=0. Roving tabindex pattern: only
