@@ -17,6 +17,13 @@ export interface ContainerNode extends BaseNode {
    * its children appear at the parent's depth. Used to wrap multiple
    * top-level JSONL records under a synthetic root. */
   transparent?: boolean;
+  /** Lazily-built Fenwick tree (binary indexed tree) over `childIds`'
+   * `subtreeLines`, attached only once a container grows past
+   * `FENWICK_THRESHOLD` children. Turns the line-index ↔ child lookups in
+   * `getLineAt` / `getNodeLineIdx` from O(width) sibling scans into
+   * O(log width). 1-indexed; maintained in `attach` and
+   * `propagateSubtreeChange`. Undefined for narrow containers (linear scan). */
+  bit?: Int32Array;
 }
 
 export interface PrimitiveNode extends BaseNode {
