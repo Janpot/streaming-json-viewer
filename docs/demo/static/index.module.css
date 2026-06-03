@@ -144,19 +144,23 @@
 .group[data-starting-style],
 .group[data-ending-style] {
   height: 0;
-  /* a sticky viewer applies an inline one-row negative margin-bottom on the
-     group (the close-row offset); override it to 0 while collapsed so the
-     footprint transitions in step with height instead of snapping at the end */
-  margin-bottom: 0 !important;
   opacity: 0;
 }
+.group[data-ending-style] {
+  /* The close-row offset (the group's inline negative margin-bottom) must SNAP
+     to 0 on collapse — in lockstep with the open Property's padding
+     compensation, which React drops synchronously. Animating the margin alone
+     leaves the footprint a row short mid-close and jumps the rows below. Zeroed
+     only on `ending` (collapse); on `starting` (expand) the inline -1row stays
+     so it keeps cancelling the padding. */
+  margin-bottom: 0 !important;
+}
 .group[data-transitioning] {
-  /* The library re-applies the inline negative `margin-bottom` whenever the
-     `sticky` prop toggles; scoping the transition to this attribute keeps that
-     toggle instant and only animates an actual collapse/expand. */
+  /* Scoped to this attribute so toggling the `sticky` prop stays instant and
+     only an actual collapse/expand animates. The close-row margin is NOT in the
+     transition: it snaps (see above) so it can't desync from the padding. */
   transition:
     height 160ms ease,
-    margin-bottom 160ms ease,
     opacity 120ms ease;
   overflow: clip;
 }

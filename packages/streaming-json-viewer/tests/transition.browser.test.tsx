@@ -171,4 +171,42 @@ describe('collapse/expand transitions', () => {
     const moved = before - after.getBoundingClientRect().top;
     expect(moved).toBeCloseTo(shrink, 0);
   });
+
+  test('collapsing a sticky container does not jump the following row (close-row offset snaps)', async () => {
+    const ROW_HEIGHT = 22;
+    // Mirror the reference collapse CSS: `height`/`opacity` animate, but the
+    // close-row offset (the group's negative `margin-bottom`) SNAPS to 0 on
+    // collapse — in lockstep with the open Property's `padding-bottom`, which
+    // React drops synchronously. If `margin-bottom` were animated instead, the
+    // footprint would be a row short for the whole close and the rows below
+    // would jump up a row the instant you click.
+    const style = document.createElement('style');
+    style.dataset.testStyle = '';
+    style.textContent = `
+      .tjv-group {
+        interpolate-size: allow-keywords;
+        overflow: clip;
+        transition: height 600ms linear, opacity 600ms linear !important;
+      }
+      .tjv-group[data-ending-style] { height: 0; opacity: 0; margin-bottom: 0 !important; }
+    `;
+    document.head.appendChild(style);
+
+    await render(<Viewer value={{ outer: { a: 1, b: 2 }, after: 0 }} sticky />);
+    const ownProp = (t: Element) =>
+      t.querySelector(':scope > .tv-line [data-token="property"]')?.textContent ?? '';
+    const treeitems = [...document.querySelectorAll('[role="treeitem"]')];
+    const outer = treeitems.find((t) => ownProp(t).includes('outer'))!;
+    const after = treeitems.find((t) => ownProp(t).includes('after'))!;
+    const outerLine = outer.querySelector(':scope > .tv-line') as HTMLElement;
+
+    const before = after.getBoundingClientRect().top;
+    await userEvent.click(outerLine);
+    await settle(1); // one frame — the 600ms height animation has barely started
+
+    // `after` eases up as height animates; it must NOT lurch a whole row at the
+    // first frame (pre-fix it jumped ~ROW_HEIGHT the instant the padding dropped).
+    const moved = before - after.getBoundingClientRect().top;
+    expect(Math.abs(moved)).toBeLessThan(ROW_HEIGHT / 2);
+  });
 });
