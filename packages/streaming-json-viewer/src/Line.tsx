@@ -331,6 +331,12 @@ export function Line({ className, style, onClick, children, ...rest }: LineProps
     height: 'var(--json-viewer-line-height)',
     boxSizing: 'border-box',
     zIndex: isStickyPos ? zIndex : undefined,
+    // Clicking a toggleable row collapses/expands it; the content below
+    // reflows between mousedown and mouseup, so the browser would drag-select
+    // whatever text the pointer sweeps past. A text selection can only start
+    // at the mousedown target, so disabling it on the clickable row stops the
+    // drag before it begins. Non-toggleable rows keep selection (copyable).
+    userSelect: isToggleable ? 'none' : undefined,
   };
 
   return (

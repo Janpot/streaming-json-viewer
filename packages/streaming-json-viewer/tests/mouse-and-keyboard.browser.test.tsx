@@ -69,6 +69,26 @@ describe('mouse and keyboard', () => {
     expect(isOutlineVisible(el)).toBe(false);
   });
 
+  test('toggleable rows suppress text selection; primitive rows stay copyable', async () => {
+    // Clicking a container header collapses it, reflowing the content below
+    // between mousedown and mouseup. Without `user-select: none` on the
+    // clickable row the browser drag-selects the swept text — a flash of
+    // selection on every collapse. The suppression must NOT spill onto
+    // non-toggleable rows, whose values should stay selectable/copyable.
+    const screen = await render(<TestViewer value={makeMediumFixture()} />);
+    await waitForStatus('done');
+
+    const usersRow = screen.getByRole('treeitem', { name: /users/ }).element() as HTMLElement;
+    const usersLine = lineOf(usersRow);
+    expect(usersLine.hasAttribute('data-clickable')).toBe(true);
+    expect(getComputedStyle(usersLine).userSelect).toBe('none');
+
+    const titleRow = screen.getByRole('treeitem', { name: /title/ }).element() as HTMLElement;
+    const titleLine = lineOf(titleRow);
+    expect(titleLine.hasAttribute('data-clickable')).toBe(false);
+    expect(getComputedStyle(titleLine).userSelect).not.toBe('none');
+  });
+
   test('data-focused only applies while DOM focus is inside the viewer', async () => {
     const screen = await render(<TestViewer value={makeMediumFixture()} withTrailingButton />);
     await waitForStatus('done');
